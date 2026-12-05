@@ -1,0 +1,203 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import express from 'express';
+import path from 'path';
+import fs from 'fs';
+import dotenv from 'dotenv';
+import session from 'express-session';
+import passport from './src/server/auth/passport.js';
+import authRoutes from './src/server/auth/routes.js';
+import walletRoutes from './src/server/domains/wallet/routes.js';
+import bookingsRoutes from './src/server/domains/bookings/routes.js';
+import messagingRoutes from './src/server/domains/messaging/routes.js';
+import { createServer as createViteServer } from 'vite';
+import { createServer } from 'http';
+import { Server as SocketIOServer } from 'socket.io';
+import { prisma } from './src/lib/db.js';
+
+// Load environment variables from .env file
+if (fs.existsSync('.env')) {
+  dotenv.config({ path: '.env' });
+} else {
+  dotenv.config();
+}
+
+// Validate required environment variables
+function requireEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) {
+    throw new Error(
+      `[Server] Missing required environment variable: ${name}. ` +
+      `Add it to your .env file or deployment environment secrets.`
+    );
+  }
+  return value;
+}
+
+// Required environment variables
+const DATABASE_URL = requireEnv('DATABASE_URL');
+const SESSION_SECRET = requireEnv('SESSION_SECRET');
+
+async function startServer() {
+  const app = express();
+  const PORT = Number(process.env.PORT) || 3000;
+  const httpServer = createServer(app);
+
+  // Socket.io setup
+  const io = new SocketIOServer(httpServer, {
+    cors: {
+      origin: process.env.APP_URL || 'http://localhost:3000',
+      credentials: true,
+    },
+  });
+
+  // Socket.io connection handling
+  io.on('connection', (socket) => {
+    console.log(`[Socket.io] Client connected: ${socket.id}`);
+
+    socket.on('join_user', (userId: string) => {
+      socket.join(`user_${userId}`);
+      console.log(`[Socket.io] User ${userId} joined their room`);
+    });
+
+    socket.on('disconnect', () => {
+      console.log(`[Socket.io] Client disconnected: ${socket.id}`);
+    });
+  });
+
+  // Make io accessible to routes
+  (app as any).io = io;
+
+  // Session middleware
+  app.use(
+    session({
+      secret: SESSION_SECRET,
+      resave: false,
+      saveUninitialized: false,
+      cookie: {
+        secure: process.env.NODE_ENV === 'production',
+        maxAge: 24 * 60 * 60 * 1000, // 24 hours
+      },
+    })
+  );
+
+  // Passport middleware
+  app.use(passport.initialize());
+  app.use(passport.session());
+
+  // JSON body parsing
+  app.use(express.json());
+
+  // CORS
+  app.use((req, res, next) => {
+    const allowedOrigins = [
+      'http://localhost:3000',
+      'http://localhost:3001',
+      'http://localhost:3002',
+      process.env.APP_URL,
+    ].filter(Boolean) as string[];
+
+    const origin = req.headers.origin;
+    if (origin && allowedOrigins.includes(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(200);
+    }
+    next();
+  });
+
+  // Health check endpoint
+  app.get('/api/health', (req, res) => {
+    res.json({ status: 'ok', time: new Date().toISOString() });
+  });
+
+  // Auth routes (session-based login/register/logout/profile)
+  app.use('/api/auth', authRoutes);
+
+  // Google OAuth routes — must be at a top-level path so the callback URL
+  // registered in Google Cloud Console matches (e.g. http://localhost:3000/auth/google/callback)
+  app.use('/auth', authRoutes);
+
+  // Wallet routes
+  app.use('/api/wallet', walletRoutes);
+
+  // Bookings routes
+  app.use('/api/bookings', bookingsRoutes);
+
+  // Messaging routes
+  app.use('/api/messaging', messagingRoutes);
+
+  // Placeholder routes for other domains (to be implemented with Prisma)
+  app.get('/api/users/:id', async (req, res) => {
+    try {
+      const user = await prisma.user.findUnique({
+        where: { id: req.params.id },
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          avatarUrl: true,
+          role: true,
+          studentId: true,
+          major: true,
+          year: true,
+          walletBalance: true,
+        },
+      });
+      if (!user) {
+        return res.status(404).json({ error: 'User not found' });
+      }
+      res.json({ user });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Vite middleware for development
+  if (process.env.NODE_ENV !== 'production') {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'custom',
+    });
+
+    app.use(vite.middlewares);
+
+    app.use('*', async (req, res, next) => {
+      try {
+        const url = req.originalUrl;
+        let template = fs.readFileSync(path.resolve(__dirname, 'index.html'), 'utf-8');
+        template = await vite.transformIndexHtml(url, template);
+        res.status(200).set({ 'Content-Type': 'text/html' }).end(template);
+      } catch (e: any) {
+        vite.ssrFixStacktrace(e);
+        console.error(e);
+        res.status(500).end(e.message);
+      }
+    });
+  } else {
+    // Production: serve static files
+    app.use(express.static(path.resolve(__dirname, 'dist')));
+    app.get('*', (req, res) => {
+      res.sendFile(path.resolve(__dirname, 'dist', 'index.html'));
+    });
+  }
+
+  // Start server
+  httpServer.listen(PORT, () => {
+    console.log(`[Server] Server running at http://localhost:${PORT}`);
+    console.log(`[Server] Environment: ${process.env.NODE_ENV || 'development'}`);
+  });
+}
+
+startServer().catch((error) => {
+  console.error('[Server] Failed to start server:', error);
+  process.exit(1);
+});

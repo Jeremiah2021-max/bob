@@ -1,0 +1,51 @@
+# ─── Dependencies ─────────────────────────────────────────────────────────────
+node_modules/
+
+# ─── Build outputs ────────────────────────────────────────────────────────────
+dist/
+build/
+coverage/
+
+# ─── Secrets — NEVER commit these ─────────────────────────────────────────────
+.env
+.env.local
+.env.production
+.env.*
+!.env.example
+
+# ─── Keystore & signing ───────────────────────────────────────────────────────
+*.jks
+*.keystore
+android/key.properties
+
+# ─── Firebase leftovers (project no longer uses Firebase) ────────────────────
+firebase.json
+firestore.rules
+firebase-applet-config.json
+validate-firebase.mjs
+.firebaserc
+serviceAccountKey.json
+*firebase-adminsdk*.json
+
+# ─── Android generated ────────────────────────────────────────────────────────
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+
+# ─── iOS generated ────────────────────────────────────────────────────────────
+ios/App/Pods/
+ios/App/App.xcworkspace/
+ios/.idea/
+
+# ─── OS & editor ──────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+*.log
+.vscode/settings.json
+.idea/
+
+# ─── Misc build scripts (local only) ─────────────────────────────────────────
+build_apk.bat
+build_release.bat

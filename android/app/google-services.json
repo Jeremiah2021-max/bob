@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "752256664743",
+    "project_id": "bob-app-db832",
+    "storage_bucket": "bob-app-db832.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:752256664743:android:8bd9fbd620c7a5a2340782",
+        "android_client_info": {
+          "package_name": "com.company.bob"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCY_OXmNjSq6MbzfrEynfPiu-yJd9wbvYg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Bob",
+  "description": "A premium peer-to-peer campus platform for student gigs and services, including laundry, tutoring, errands, and more.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
