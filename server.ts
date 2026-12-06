@@ -173,7 +173,7 @@ async function startServer() {
     app.use('*', async (req, res, next) => {
       try {
         const url = req.originalUrl;
-        let template = fs.readFileSync(path.resolve(__dirname, 'index.html'), 'utf-8');
+        let template = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf-8');
         template = await vite.transformIndexHtml(url, template);
         res.status(200).set({ 'Content-Type': 'text/html' }).end(template);
       } catch (e: any) {
@@ -184,9 +184,22 @@ async function startServer() {
     });
   } else {
     // Production: serve static files
-    app.use(express.static(path.resolve(__dirname, 'dist')));
-    app.get('*', (req, res) => {
-      res.sendFile(path.resolve(__dirname, 'dist', 'index.html'));
+    // __dirname in the esbuild CJS bundle points to dist/, so the web
+    // assets are in the same directory (dist/index.html, dist/assets/*)
+    const distDir = path.resolve(path.dirname(process.argv[1] ?? ''), '.');
+    // Fallback: try common relative paths
+    const candidates = [
+      distDir,
+      path.resolve(process.cwd(), 'dist'),
+      path.resolve(path.dirname(process.argv[1] ?? ''), '..', 'dist'),
+    ];
+    const staticDir = candidates.find(d => fs.existsSync(path.join(d, 'index.html'))) 
+      ?? path.resolve(process.cwd(), 'dist');
+
+    console.log(`[Server] Serving static files from: ${staticDir}`);
+    app.use(express.static(staticDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(staticDir, 'index.html'));
     });
   }
 
