@@ -93,6 +93,23 @@ async function startServer() {
   app.use(passport.initialize());
   app.use(passport.session());
 
+  // Paystack webhook — must be registered BEFORE express.json() so raw body is preserved
+  app.post('/api/wallet/webhook/paystack',
+    express.raw({ type: 'application/json' }),
+    async (req, res) => {
+      try {
+        const { walletService } = await import('./src/server/domains/wallet/service.js');
+        const signature = req.headers['x-paystack-signature'] as string;
+        const rawBody = req.body.toString('utf8');
+        await walletService.handlePaystackWebhook(rawBody, signature);
+        res.sendStatus(200);
+      } catch (e: any) {
+        console.error('[Webhook] Error:', e.message);
+        res.sendStatus(400);
+      }
+    }
+  );
+
   // JSON body parsing
   app.use(express.json());
 

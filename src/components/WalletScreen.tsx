@@ -134,12 +134,9 @@ export default function WalletScreen({ currentUser }: WalletScreenProps) {
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          userId: currentUser.id,
-          userName: currentUser.name,
-          customerEmail: currentUser.email,
-          amount: amt,
-          phoneNumber: phoneNumber,
-          network: network
+          amountInGhs: amt,
+          phoneNumber,
+          provider: network, // mtn, vodafone, tigo
         })
       });
 
@@ -149,25 +146,16 @@ export default function WalletScreen({ currentUser }: WalletScreenProps) {
         throw new Error(data.error || "Deposit failed. Please try again.");
       }
 
-      setSimulationStep(`2. STK Push sent successfully to ${phoneNumber}!`);
-      
-      // Simulate progress for beautiful user feedback
-      setTimeout(() => {
-        setSimulationStep('3. Awaiting secure PIN entry on your handset/phone screen...');
-      }, 1500);
-
-      setTimeout(() => {
-        setSimulationStep('4. Registering pending deposit ledger with Admin queue...');
-      }, 3500);
+      setSimulationStep(`✓ MoMo push sent to ${phoneNumber}! Check your phone and enter your PIN.`);
 
       setTimeout(() => {
         setActionLoading(false);
-        setSuccessMessage(`₵${amt.toFixed(2)} deposit request received! Once authorized on your phone and verified by the admin, it will be credited to your wallet.`);
+        setSuccessMessage(`₵${amt.toFixed(2)} deposit initiated. Enter your MoMo PIN on your phone to complete. Your wallet will be credited automatically.`);
         setAmount('');
         setPhoneNumber('');
         setSimulationStep('');
         setActiveModal('none');
-      }, 5200);
+      }, 3000);
 
     } catch (err: any) {
       console.error("Deposit error:", err);
@@ -214,11 +202,10 @@ export default function WalletScreen({ currentUser }: WalletScreenProps) {
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          userId: currentUser.id,
-          userName: currentUser.name,
-          amount: amt,
-          phoneNumber,
-          network,
+          amountInGhs: amt,
+          accountNumber: phoneNumber,
+          bankCode: network,       // mtn, vodafone, tigo — Paystack uses these as bank codes for MoMo
+          accountName: currentUser.name,
         })
       });
 
@@ -228,7 +215,7 @@ export default function WalletScreen({ currentUser }: WalletScreenProps) {
         throw new Error(data.error || "Withdrawal failed.");
       }
 
-      setSuccessMessage(`Cash-out request of ₵${amt.toFixed(2)} to ${phoneNumber} submitted! Awaiting admin approval.`);
+      setSuccessMessage(data.message || `Cash-out of ₵${amt.toFixed(2)} submitted. Funds will arrive on ${phoneNumber} shortly.`);
       setAmount('');
       setPhoneNumber('');
       setActiveModal('none');
@@ -277,9 +264,8 @@ export default function WalletScreen({ currentUser }: WalletScreenProps) {
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          senderId: currentUser.id,
-          recipientEmailOrId: recipientFound.id,
-          amount: amt,
+          receiverId: recipientFound.id,
+          amountInGhs: amt,
         })
       });
 
