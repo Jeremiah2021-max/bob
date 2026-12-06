@@ -12,8 +12,8 @@ services:
     plan: free
     region: oregon
     branch: master
-    buildCommand: npm install --include=dev && npm run build && npx prisma generate && npx prisma migrate deploy
-    startCommand: npm start
+    buildCommand: npm install --include=dev && npm run build && npx prisma generate
+    startCommand: npx prisma migrate deploy && npm start
     envVars:
       - key: NODE_ENV
         value: production
