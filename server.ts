@@ -46,6 +46,9 @@ async function startServer() {
   const PORT = Number(process.env.PORT) || 3000;
   const httpServer = createServer(app);
 
+  // Trust Render's reverse proxy so secure cookies work over HTTPS
+  app.set('trust proxy', 1);
+
   // Socket.io setup
   const io = new SocketIOServer(httpServer, {
     cors: {
@@ -79,7 +82,9 @@ async function startServer() {
       saveUninitialized: false,
       cookie: {
         secure: process.env.NODE_ENV === 'production',
-        maxAge: 24 * 60 * 60 * 1000, // 24 hours
+        httpOnly: true,
+        sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+        maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
       },
     })
   );
@@ -97,12 +102,16 @@ async function startServer() {
       'http://localhost:3000',
       'http://localhost:3001',
       'http://localhost:3002',
+      'https://bob-platform-69pk.onrender.com',
       process.env.APP_URL,
     ].filter(Boolean) as string[];
 
     const origin = req.headers.origin;
     if (origin && allowedOrigins.includes(origin)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
+    } else if (!origin) {
+      // Same-origin requests (mobile app, server-side) — allow
+      res.setHeader('Access-Control-Allow-Origin', '*');
     }
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
