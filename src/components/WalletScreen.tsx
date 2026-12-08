@@ -1,803 +1,628 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
-
-import React, { useState, useEffect } from 'react';
-import { 
-  CreditCard, ArrowDownLeft, ArrowUpRight, ArrowLeftRight, Clock, CheckCircle, 
-  XCircle, Loader2, Sparkles, Phone, Send, Search, Check, Info
-} from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { User, WalletTransaction } from '../types';
+import {
+  ArrowDownLeft, ArrowUpRight, ArrowLeftRight,
+  Phone, Search, Check, Info, Loader2, X,
+  Sparkles, TrendingUp, Clock, CheckCircle, XCircle,
+} from 'lucide-react';
+import { User } from '../types';
 
 const API_BASE = (import.meta as any).env?.VITE_API_URL || 'http://localhost:3000';
+
+// ─── Bob coin SVG icon ───────────────────────────────────────────────────────
+const BobCoin = ({ className = 'w-5 h-5' }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none">
+    <circle cx="12" cy="12" r="11" fill="#FBBF24" stroke="#F59E0B" strokeWidth="1.5" />
+    <text x="12" y="16.5" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#78350F" fontFamily="sans-serif">B</text>
+  </svg>
+);
+
+// ─── Types ───────────────────────────────────────────────────────────────────
+interface LedgerEntry {
+  id: string;
+  type: string;
+  amountInGhs: number;
+  balanceAfterInGhs: number;
+  reference: string;
+  timestamp: string;
+  status: string;
+  metadata?: any;
+}
+
+type Modal = 'none' | 'buy' | 'cashout' | 'send';
 
 interface WalletScreenProps {
   currentUser: User;
 }
 
+// ─── Helper: network label ───────────────────────────────────────────────────
+const NETWORKS = [
+  { value: 'mtn',     label: 'MTN Mobile Money',  color: '#FFCC00', text: '#000' },
+  { value: 'telecel', label: 'Telecel Cash',       color: '#E60000', text: '#fff' },
+  { value: 'tigo',    label: 'AirtelTigo Money',   color: '#FF6600', text: '#fff' },
+];
+
+// ─── Helper: ledger badge ────────────────────────────────────────────────────
+function ledgerBadge(type: string, amountMinor: number) {
+  const isPositive = amountMinor >= 0;
+  const map: Record<string, { label: string; color: string }> = {
+    DEPOSIT:      { label: 'Bought Bobs',   color: 'emerald' },
+    WITHDRAWAL:   { label: 'Cashed Out',    color: 'rose'    },
+    TRANSFER_OUT: { label: 'Sent Bobs',     color: 'amber'   },
+    TRANSFER_IN:  { label: 'Received Bobs', color: 'emerald' },
+    ESCROW_HOLD:  { label: 'In Escrow',     color: 'indigo'  },
+    ESCROW_RELEASE:{ label: 'Job Payout',   color: 'emerald' },
+    ESCROW_REFUND:{ label: 'Refunded',      color: 'sky'     },
+    PLATFORM_FEE: { label: 'Platform Fee',  color: 'slate'   },
+  };
+  const entry = map[type] ?? { label: type, color: 'gray' };
+  const c = entry.color;
+  return {
+    label: entry.label,
+    sign: isPositive ? '+' : '-',
+    bg: `bg-${c}-500/10 text-${c}-600 border border-${c}-500/20`,
+  };
+}
+
+// ─── Component ───────────────────────────────────────────────────────────────
 export default function WalletScreen({ currentUser }: WalletScreenProps) {
-  const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
-  const [loadingTransactions, setLoadingTransactions] = useState(true);
+  const [ledger, setLedger] = useState<LedgerEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [modal, setModal] = useState<Modal>('none');
 
-  // Modals / Actions states
-  const [activeModal, setActiveModal] = useState<'none' | 'deposit' | 'withdraw' | 'transfer'>('none');
-  const [amount, setAmount] = useState('');
-  const [phoneNumber, setPhoneNumber] = useState('');
-  const [network, setNetwork] = useState('mtn');
-  const [recipientInput, setRecipientInput] = useState('');
-  const [recipientSearchLoading, setRecipientSearchLoading] = useState(false);
-  const [recipientFound, setRecipientFound] = useState<{ id: string; name: string; email: string } | null>(null);
+  // Shared form state
+  const [amount, setAmount]       = useState('');
+  const [phone, setPhone]         = useState('');
+  const [network, setNetwork]     = useState('mtn');
+  const [busy, setBusy]           = useState(false);
+  const [error, setError]         = useState('');
+  const [success, setSuccess]     = useState('');
+  const [step, setStep]           = useState<string>('');   // sub-status text
 
-  // Status message states
-  const [actionLoading, setActionLoading] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
-  const [successMessage, setSuccessMessage] = useState('');
-  const [simulationStep, setSimulationStep] = useState<string>('');
+  // Send Bobs state
+  const [query, setQuery]         = useState('');
+  const [searching, setSearching] = useState(false);
+  const [recipient, setRecipient] = useState<{ id: string; name: string; email: string } | null>(null);
 
-  // Load transactions on mount and poll every 10 seconds
+  // ─── Fetch ledger ──────────────────────────────────────────────────────────
+  const fetchLedger = useCallback(async () => {
+    try {
+      const r = await fetch(`${API_BASE}/api/wallet/ledger?limit=50`, { credentials: 'include' });
+      if (!r.ok) return;
+      const d = await r.json();
+      setLedger((d.entries ?? []).sort((a: LedgerEntry, b: LedgerEntry) =>
+        new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+      ));
+    } catch {}
+    finally { setLoading(false); }
+  }, []);
+
   useEffect(() => {
-    if (!currentUser || !currentUser.id) return;
+    fetchLedger();
+    const id = setInterval(fetchLedger, 10000);
+    return () => clearInterval(id);
+  }, [fetchLedger]);
 
-    const fetchTransactions = async () => {
-      try {
-        const response = await fetch(`${API_BASE}/api/wallet/ledger?limit=50`, {
-          credentials: 'include',
-        });
-        if (!response.ok) {
-          console.error("Error fetching wallet transactions:", response.status);
-          return;
-        }
-        const data = await response.json();
-        const txs: WalletTransaction[] = (data.entries || []) as WalletTransaction[];
-        // Sort by timestamp descending
-        txs.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-        setTransactions(txs);
-      } catch (error) {
-        console.error("Error fetching wallet transactions:", error);
-      } finally {
-        setLoadingTransactions(false);
-      }
-    };
-
-    setLoadingTransactions(true);
-    fetchTransactions();
-    const intervalId = setInterval(fetchTransactions, 10000);
-
-    return () => clearInterval(intervalId);
-  }, [currentUser]);
-
-  // Handle Search Recipient P2P — queries the dedicated search API (indexed, no full scan)
-  const handleSearchRecipient = async () => {
-    if (!recipientInput.trim()) return;
-    setRecipientSearchLoading(true);
-    setErrorMessage('');
-    setRecipientFound(null);
-
-    try {
-    const response = await fetch(
-        `${API_BASE}/api/wallet/search-recipient?q=${encodeURIComponent(recipientInput.trim())}&excludeId=${encodeURIComponent(currentUser.id)}`,
-        { credentials: 'include' }
-      );
-
-      const data = await response.json();
-
-      if (!response.ok || !data.found) {
-        setErrorMessage(data.error || `No student matches "${recipientInput}". Please enter their exact name, email, or Student ID.`);
-      } else {
-        setRecipientFound({
-          id: data.recipient.id,
-          name: data.recipient.name,
-          email: data.recipient.email || ''
-        });
-      }
-    } catch (err) {
-      console.error("Error searching recipient:", err);
-      setErrorMessage("Error searching for recipient. Please try again.");
-    } finally {
-      setRecipientSearchLoading(false);
-    }
+  // ─── Open modal helper ─────────────────────────────────────────────────────
+  const open = (m: Modal) => {
+    setModal(m);
+    setAmount(''); setPhone(''); setNetwork('mtn');
+    setError(''); setSuccess(''); setStep('');
+    setQuery(''); setRecipient(null);
   };
+  const close = () => setModal('none');
 
-  // Submit deposit
-  const handleDeposit = async (e: React.FormEvent) => {
+  // ─── Buy Bobs ──────────────────────────────────────────────────────────────
+  const handleBuy = async (e: React.FormEvent) => {
     e.preventDefault();
-
-    if (localStorage.getItem('bob_demo_account') === 'true') {
-      localStorage.setItem('bob_force_auth_tab', 'signup');
-      localStorage.removeItem('bob_user_email');
-      localStorage.removeItem('bob_session_id');
-      window.alert('Demo mode is read-only. Deposit and wallet actions require a registered account. Please create an account to continue.');
-      window.location.reload();
-      return;
-    }
-
     const amt = parseFloat(amount);
-    if (isNaN(amt) || amt <= 0) {
-      setErrorMessage("Please enter a valid deposit amount.");
-      return;
-    }
-    if (!phoneNumber) {
-      setErrorMessage("Please enter your mobile money number.");
-      return;
-    }
+    if (!amt || amt <= 0) return setError('Enter a valid amount.');
+    if (!phone.trim()) return setError('Enter your MoMo phone number.');
 
-    setActionLoading(true);
-    setErrorMessage('');
-    setSuccessMessage('');
-    setSimulationStep('1. Contacting mobile money provider...');
-
+    setBusy(true); setError(''); setSuccess('');
+    setStep('Sending push notification to your phone…');
     try {
-      const response = await fetch(`${API_BASE}/api/wallet/deposit`, {
-        method: 'POST',
-        credentials: 'include',
+      const r = await fetch(`${API_BASE}/api/wallet/deposit`, {
+        method: 'POST', credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          amountInGhs: amt,
-          phoneNumber,
-          provider: network, // mtn, vodafone, tigo
-        })
+        body: JSON.stringify({ amountInGhs: amt, phoneNumber: phone.trim(), provider: network }),
       });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || "Deposit failed. Please try again.");
-      }
-
-      setSimulationStep(`✓ MoMo push sent to ${phoneNumber}! Check your phone and enter your PIN.`);
-
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'Deposit failed');
+      setStep('✓ Check your phone and enter your MoMo PIN to confirm.');
       setTimeout(() => {
-        setActionLoading(false);
-        setSuccessMessage(`₵${amt.toFixed(2)} deposit initiated. Enter your MoMo PIN on your phone to complete. Your wallet will be credited automatically.`);
-        setAmount('');
-        setPhoneNumber('');
-        setSimulationStep('');
-        setActiveModal('none');
+        setBusy(false);
+        setSuccess(`₵${amt.toFixed(2)} = ${amt} Bobs is being processed. Your wallet will update automatically once you confirm on your phone.`);
+        setStep('');
+        setAmount(''); setPhone('');
       }, 3000);
-
     } catch (err: any) {
-      console.error("Deposit error:", err);
-      setErrorMessage(err.message || "Failed to initiate mobile money deposit.");
-      setActionLoading(false);
-      setSimulationStep('');
+      setError(err.message); setBusy(false); setStep('');
     }
   };
 
-  // Submit withdraw
-  const handleWithdraw = async (e: React.FormEvent) => {
+  // ─── Cash Out Bobs ─────────────────────────────────────────────────────────
+  const handleCashout = async (e: React.FormEvent) => {
     e.preventDefault();
-
-    if (localStorage.getItem('bob_demo_account') === 'true') {
-      localStorage.setItem('bob_force_auth_tab', 'signup');
-      localStorage.removeItem('bob_user_email');
-      localStorage.removeItem('bob_session_id');
-      window.alert('Demo mode is read-only. Cash-out actions require a registered account. Please create an account to continue.');
-      window.location.reload();
-      return;
-    }
-
     const amt = parseFloat(amount);
-    if (isNaN(amt) || amt <= 0) {
-      setErrorMessage("Please enter a valid cash-out amount.");
-      return;
-    }
-    if (amt > currentUser.walletBalance) {
-      setErrorMessage(`Insufficient balance. You only have ₵${currentUser.walletBalance.toFixed(2)}.`);
-      return;
-    }
-    if (!phoneNumber) {
-      setErrorMessage("Please enter your cash-out MoMo number.");
-      return;
-    }
+    if (!amt || amt <= 0) return setError('Enter a valid amount.');
+    if (amt > currentUser.walletBalance) return setError(`You only have ${currentUser.walletBalance.toFixed(2)} Bobs.`);
+    if (!phone.trim()) return setError('Enter your MoMo phone number.');
 
-    setActionLoading(true);
-    setErrorMessage('');
-    setSuccessMessage('');
-
+    setBusy(true); setError(''); setSuccess('');
     try {
-      const response = await fetch(`${API_BASE}/api/wallet/withdraw`, {
-        method: 'POST',
-        credentials: 'include',
+      const r = await fetch(`${API_BASE}/api/wallet/withdraw`, {
+        method: 'POST', credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           amountInGhs: amt,
-          accountNumber: phoneNumber,
-          bankCode: network,       // mtn, vodafone, tigo — Paystack uses these as bank codes for MoMo
+          accountNumber: phone.trim(),
+          bankCode: network,
           accountName: currentUser.name,
-        })
+        }),
       });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || "Withdrawal failed.");
-      }
-
-      setSuccessMessage(data.message || `Cash-out of ₵${amt.toFixed(2)} submitted. Funds will arrive on ${phoneNumber} shortly.`);
-      setAmount('');
-      setPhoneNumber('');
-      setActiveModal('none');
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'Cashout failed');
+      setSuccess(d.message || `Cashout submitted. Funds will arrive on ${phone} shortly.`);
+      setAmount(''); setPhone('');
+      fetchLedger();
     } catch (err: any) {
-      console.error("Withdraw error:", err);
-      setErrorMessage(err.message || "Withdrawal request failed.");
-    } finally {
-      setActionLoading(false);
-    }
+      setError(err.message);
+    } finally { setBusy(false); }
   };
 
-  // Submit transfer
-  const handleTransfer = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    if (localStorage.getItem('bob_demo_account') === 'true') {
-      localStorage.setItem('bob_force_auth_tab', 'signup');
-      localStorage.removeItem('bob_user_email');
-      localStorage.removeItem('bob_session_id');
-      window.alert('Demo mode is read-only. P2P transfers require a registered account. Please create an account to continue.');
-      window.location.reload();
-      return;
-    }
-
-    const amt = parseFloat(amount);
-    if (!recipientFound) {
-      setErrorMessage("Please find and confirm a recipient first.");
-      return;
-    }
-    if (isNaN(amt) || amt <= 0) {
-      setErrorMessage("Please enter a valid transfer amount.");
-      return;
-    }
-    if (amt > currentUser.walletBalance) {
-      setErrorMessage(`Insufficient balance. You only have ₵${currentUser.walletBalance.toFixed(2)}.`);
-      return;
-    }
-
-    setActionLoading(true);
-    setErrorMessage('');
-    setSuccessMessage('');
-
+  // ─── Search recipient ──────────────────────────────────────────────────────
+  const handleSearch = async () => {
+    if (query.trim().length < 2) return setError('Enter at least 2 characters.');
+    setSearching(true); setError(''); setRecipient(null);
     try {
-      const response = await fetch(`${API_BASE}/api/wallet/transfer`, {
-        method: 'POST',
-        credentials: 'include',
+      const r = await fetch(`${API_BASE}/api/wallet/search-recipient?q=${encodeURIComponent(query.trim())}`, { credentials: 'include' });
+      const d = await r.json();
+      if (!r.ok || !d.found) return setError(`No student found for "${query}".`);
+      setRecipient(d.recipient);
+    } catch { setError('Search failed. Try again.'); }
+    finally { setSearching(false); }
+  };
+
+  // ─── Send Bobs ─────────────────────────────────────────────────────────────
+  const handleSend = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!recipient) return setError('Find a recipient first.');
+    const amt = parseFloat(amount);
+    if (!amt || amt <= 0) return setError('Enter a valid amount.');
+    if (amt > currentUser.walletBalance) return setError(`You only have ${currentUser.walletBalance.toFixed(2)} Bobs.`);
+
+    setBusy(true); setError(''); setSuccess('');
+    try {
+      const r = await fetch(`${API_BASE}/api/wallet/transfer`, {
+        method: 'POST', credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          receiverId: recipientFound.id,
-          amountInGhs: amt,
-        })
+        body: JSON.stringify({ receiverId: recipient.id, amountInGhs: amt }),
       });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || "Transfer failed.");
-      }
-
-      const msg = data.autoApproved
-        ? `✓ ₵${amt.toFixed(2)} sent to ${recipientFound.name} instantly!`
-        : `Transfer of ₵${amt.toFixed(2)} to ${recipientFound.name} submitted — awaiting admin review.`;
-      setSuccessMessage(msg);
-      setAmount('');
-      setRecipientInput('');
-      setRecipientFound(null);
-      setActiveModal('none');
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'Transfer failed');
+      setSuccess(d.autoApproved
+        ? `✓ ${amt} Bobs sent to ${recipient.name} instantly!`
+        : `${amt} Bobs sent to ${recipient.name} — pending admin approval for large transfers.`
+      );
+      setAmount(''); setQuery(''); setRecipient(null);
+      fetchLedger();
     } catch (err: any) {
-      console.error("Transfer error:", err);
-      setErrorMessage(err.message || "Transfer failed.");
-    } finally {
-      setActionLoading(false);
-    }
+      setError(err.message);
+    } finally { setBusy(false); }
   };
 
-  // Helper styles for transaction badges
-  const getTxTypeBadge = (type: string) => {
-    switch (type) {
-      case 'deposit':
-        return {
-          bg: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20',
-          label: 'Deposit',
-          sign: '+'
-        };
-      case 'withdrawal':
-        return {
-          bg: 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20',
-          label: 'Withdraw',
-          sign: '-'
-        };
-      case 'transfer_send':
-        return {
-          bg: 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20',
-          label: 'Sent Coins',
-          sign: '-'
-        };
-      case 'transfer_receive':
-        return {
-          bg: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20',
-          label: 'Received Coins',
-          sign: '+'
-        };
-      case 'escrow_payment':
-        return {
-          bg: 'bg-slate-500/10 text-slate-600 dark:text-slate-400 border border-slate-500/20',
-          label: 'Escrow Out',
-          sign: '-'
-        };
-      case 'escrow_release':
-        return {
-          bg: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20',
-          label: 'Job Payout',
-          sign: '+'
-        };
-      default:
-        return {
-          bg: 'bg-gray-500/10 text-gray-600 border border-gray-500/20',
-          label: 'Transaction',
-          sign: ''
-        };
-    }
-  };
+  const balance = Number(currentUser.walletBalance ?? 0);
 
+  // ─── Render ────────────────────────────────────────────────────────────────
   return (
-    <div className="flex flex-col gap-6 w-full animate-fade-in">
-      {/* Wallet Balance Card Banner */}
-      <section className="bg-gradient-to-br from-[#121826] via-[#1a2333] to-[#0e131d] rounded-2xl p-6 border border-slate-800 text-white shadow-xl relative overflow-hidden flex flex-col md:flex-row justify-between items-center gap-6">
-        <div className="absolute top-0 right-0 w-32 h-32 bg-[#4285F4]/10 rounded-full blur-3xl" />
-        <div className="absolute bottom-0 left-0 w-24 h-24 bg-[#34A853]/10 rounded-full blur-2xl animate-pulse" />
+    <div className="flex flex-col gap-6 w-full max-w-2xl mx-auto animate-fade-in">
 
-        <div className="flex flex-col gap-1 items-center md:items-start text-center md:text-left">
-          <div className="flex items-center gap-2 text-xs font-mono text-[#4285F4] uppercase tracking-widest">
-            <Sparkles className="w-4 h-4 text-[#FBBC05] animate-pulse" />
-            Secured Student Wallet
+      {/* ── Balance card ────────────────────────────────────────────────── */}
+      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0f1623] via-[#1a2538] to-[#0a0f1a] border border-slate-700/50 p-6 text-white shadow-2xl">
+        {/* decorative blobs */}
+        <div className="pointer-events-none absolute -top-10 -right-10 w-40 h-40 rounded-full bg-amber-400/10 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-8 -left-8 w-32 h-32 rounded-full bg-emerald-400/10 blur-2xl" />
+
+        <div className="relative flex flex-col gap-4">
+          {/* label row */}
+          <div className="flex items-center gap-2">
+            <BobCoin className="w-5 h-5" />
+            <span className="text-xs font-bold tracking-widest uppercase text-amber-300">Bob Wallet</span>
           </div>
-          <h2 className="text-4xl sm:text-5xl font-bold tracking-tight font-sans mt-2 text-white">
-            ₵{(currentUser.walletBalance || 0).toFixed(2)}
-          </h2>
-          <p className="text-xs text-indigo-200/85 font-mono mt-1">
-            Student ID: {currentUser.studentId || 'N/A'}
-          </p>
-        </div>
 
-        {/* Quick Action Trigger Buttons */}
-        <div className="grid grid-cols-3 gap-2.5 w-full md:w-auto">
-          <button
-            onClick={() => {
-              setActiveModal('deposit');
-              setErrorMessage('');
-              setSuccessMessage('');
-            }}
-            className="flex flex-col items-center justify-center p-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/30 transition-all group shadow-sm shrink-0"
-          >
-            <ArrowDownLeft className="w-5 h-5 text-emerald-200 group-hover:scale-110 transition-transform" />
-            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-100 mt-2">Deposit</span>
-          </button>
+          {/* balance */}
+          <div>
+            <p className="text-xs text-slate-400 uppercase tracking-widest mb-1">Your Balance</p>
+            <div className="flex items-end gap-2">
+              <span className="text-5xl font-black tracking-tight text-white leading-none">
+                {balance.toFixed(2)}
+              </span>
+              <span className="text-lg font-bold text-amber-400 mb-1">Bobs</span>
+            </div>
+            <p className="text-xs text-slate-500 mt-1 font-mono">1 Bob = ₵1 Ghana Cedi</p>
+          </div>
 
-          <button
-            onClick={() => {
-              setActiveModal('withdraw');
-              setErrorMessage('');
-              setSuccessMessage('');
-            }}
-            className="flex flex-col items-center justify-center p-3 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/30 transition-all group shadow-sm shrink-0"
-          >
-            <ArrowUpRight className="w-5 h-5 text-rose-200 group-hover:scale-110 transition-transform" />
-            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-rose-100 mt-2">Cash Out</span>
-          </button>
+          {/* action buttons */}
+          <div className="grid grid-cols-3 gap-3 mt-2">
+            <button onClick={() => open('buy')}
+              className="flex flex-col items-center gap-1.5 p-3 rounded-2xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/20 transition-all group">
+              <div className="w-9 h-9 rounded-xl bg-emerald-500/20 flex items-center justify-center group-hover:scale-110 transition-transform">
+                <ArrowDownLeft className="w-4 h-4 text-emerald-300" />
+              </div>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-200">Buy Bobs</span>
+            </button>
 
-          <button
-            onClick={() => {
-              setActiveModal('transfer');
-              setErrorMessage('');
-              setSuccessMessage('');
-              setRecipientFound(null);
-            }}
-            className="flex flex-col items-center justify-center p-3 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/30 transition-all group shadow-sm shrink-0"
-          >
-            <ArrowLeftRight className="w-5 h-5 text-amber-200 group-hover:scale-110 transition-transform" />
-            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-amber-100 mt-2">Send</span>
-          </button>
+            <button onClick={() => open('send')}
+              className="flex flex-col items-center gap-1.5 p-3 rounded-2xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/20 transition-all group">
+              <div className="w-9 h-9 rounded-xl bg-amber-500/20 flex items-center justify-center group-hover:scale-110 transition-transform">
+                <ArrowLeftRight className="w-4 h-4 text-amber-300" />
+              </div>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-amber-200">Send Bobs</span>
+            </button>
+
+            <button onClick={() => open('cashout')}
+              className="flex flex-col items-center gap-1.5 p-3 rounded-2xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/20 transition-all group">
+              <div className="w-9 h-9 rounded-xl bg-rose-500/20 flex items-center justify-center group-hover:scale-110 transition-transform">
+                <ArrowUpRight className="w-4 h-4 text-rose-300" />
+              </div>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-rose-200">Cash Out</span>
+            </button>
+          </div>
         </div>
       </section>
 
-      <div className="rounded-2xl border border-sky-500/30 bg-sky-500/10 p-4 text-sm text-sky-50 shadow-sm">
-        <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-sky-200">Wallet guide</p>
-        <ul className="mt-2 list-disc space-y-1 pl-5 text-sky-100/90">
-          <li>Deposit first, then place a service request or accept a gig assignment.</li>
-          <li>Funds are secured in escrow until the work is confirmed.</li>
-          <li>If a client cancels, 95% is returned and 5% stays as the platform fee.</li>
-          <li>After completion, the worker is paid 95% and the platform keeps 5%.</li>
-          <li>Large transfers and cash-outs need admin approval before release.</li>
+      {/* ── How it works ────────────────────────────────────────────────── */}
+      <div className="rounded-2xl border border-amber-400/20 bg-amber-500/5 p-4">
+        <div className="flex items-center gap-2 mb-2">
+          <BobCoin className="w-4 h-4" />
+          <p className="text-xs font-bold uppercase tracking-widest text-amber-700">How Bobs work</p>
+        </div>
+        <ul className="text-xs text-amber-900/80 space-y-1 pl-1 leading-relaxed">
+          <li>• Buy Bobs with MoMo — ₵1 = 1 Bob, credited instantly after PIN confirmation</li>
+          <li>• Spend Bobs to book services or post gig requests — held in escrow until job done</li>
+          <li>• Send Bobs to any student on the platform instantly</li>
+          <li>• Workers earn Bobs on completed jobs (95% payout, 5% platform fee)</li>
+          <li>• Cash out Bobs to MoMo anytime — 5% fee applies on cashout</li>
         </ul>
       </div>
 
-      {/* Dynamic Action Modals / Expandable Forms */}
-      <AnimatePresence mode="wait">
-        {activeModal !== 'none' && (
-          <motion.div
-            initial={{ opacity: 0, y: -20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -20 }}
-            className="bg-white rounded-2xl p-6 border border-outline-variant/40 shadow-xl flex flex-col gap-4 relative overflow-hidden"
-          >
-            <button
-              onClick={() => setActiveModal('none')}
-              className="absolute top-4 right-4 text-gray-400 hover:text-black font-mono text-xs font-bold"
-            >
-              [Close]
-            </button>
+      {/* ── Transaction history ──────────────────────────────────────────── */}
+      <section className="bg-white rounded-2xl border border-outline-variant/30 overflow-hidden shadow-sm">
+        <div className="px-5 py-4 border-b border-outline-variant/20 flex items-center justify-between">
+          <h3 className="font-bold text-sm text-on-surface">Transaction History</h3>
+          <span className="text-xs text-brand-secondary font-mono">{ledger.length} entries</span>
+        </div>
 
-            {/* DEPOSIT FORM */}
-            {activeModal === 'deposit' && (
-              <form onSubmit={handleDeposit} className="flex flex-col gap-4">
-                <div className="flex items-center gap-2 border-b border-outline-variant/60 pb-3">
-                  <ArrowDownLeft className="w-5 h-5 text-emerald-500" />
-                  <h3 className="font-sans font-bold text-base text-gray-900">Deposit using Mobile Money</h3>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-[11px] font-mono uppercase tracking-wider text-gray-500">Amount (GHS)</label>
-                    <input
-                      type="number"
-                      required
-                      placeholder="e.g. 50"
-                      min="0.01"
-                      step="0.01"
-                      onKeyDown={(e) => ['-', '+', 'e', 'E'].includes(e.key) && e.preventDefault()}
-                      onChange={(e) => {
-                        const v = e.target.value;
-                        if (v === '' || parseFloat(v) > 0) setAmount(v);
-                      }}
-                      className="w-full p-3 rounded-xl border border-outline-variant/60 font-sans text-sm outline-none focus:border-emerald-500"
-                      value={amount}
-                      disabled={actionLoading}
-                    />
-                  </div>
-
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-[11px] font-mono uppercase tracking-wider text-gray-500">MoMo Provider Network</label>
-                    <select
-                      className="w-full p-3 rounded-xl border border-outline-variant/60 bg-white font-sans text-sm outline-none"
-                      value={network}
-                      onChange={(e) => setNetwork(e.target.value)}
-                      disabled={actionLoading}
-                    >
-                      <option value="mtn">MTN Mobile Money</option>
-                      <option value="telecel">Telecel Cash</option>
-                      <option value="tigo">AirtelTigo Money</option>
-                    </select>
-                  </div>
-
-                  <div className="flex flex-col gap-1.5 sm:col-span-2">
-                    <label className="text-[11px] font-mono uppercase tracking-wider text-gray-500">MoMo Phone Number</label>
-                    <div className="relative">
-                      <Phone className="absolute left-3 top-3.5 w-4 h-4 text-gray-400" />
-                      <input
-                        type="tel"
-                        required
-                        placeholder="e.g. 0244123456"
-                        className="w-full pl-10 pr-4 p-3 rounded-xl border border-outline-variant/60 font-sans text-sm outline-none focus:border-emerald-500"
-                        value={phoneNumber}
-                        onChange={(e) => setPhoneNumber(e.target.value)}
-                        disabled={actionLoading}
-                      />
+        {loading ? (
+          <div className="py-12 flex items-center justify-center gap-2 text-brand-secondary">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            <span className="text-xs">Loading transactions…</span>
+          </div>
+        ) : ledger.length === 0 ? (
+          <div className="py-12 text-center">
+            <BobCoin className="w-10 h-10 mx-auto mb-3 opacity-30" />
+            <p className="text-sm font-bold text-on-surface">No transactions yet</p>
+            <p className="text-xs text-brand-secondary mt-1">Buy your first Bobs to get started</p>
+          </div>
+        ) : (
+          <ul className="divide-y divide-outline-variant/10">
+            {ledger.map(tx => {
+              const badge = ledgerBadge(tx.type, tx.amountInGhs);
+              const isPending = tx.status === 'PENDING';
+              return (
+                <li key={tx.id} className="flex items-center justify-between px-5 py-3.5 hover:bg-brand-bg/40 transition-colors">
+                  <div className="flex items-center gap-3">
+                    <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                      badge.sign === '+' ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-500'
+                    }`}>
+                      {badge.sign === '+' ? <ArrowDownLeft className="w-4 h-4" /> : <ArrowUpRight className="w-4 h-4" />}
+                    </div>
+                    <div>
+                      <p className="text-xs font-bold text-on-surface">{badge.label}</p>
+                      <p className="text-[10px] text-brand-secondary font-mono mt-0.5">
+                        {new Date(tx.timestamp).toLocaleDateString('en-GH', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                      </p>
                     </div>
                   </div>
-                </div>
-
-                {actionLoading && (
-                  <div className="p-4 bg-[#F9F9F9] border border-outline-variant/40 rounded-xl flex items-center gap-3 animate-pulse">
-                    <Loader2 className="w-5 h-5 text-emerald-500 animate-spin" />
-                    <div className="flex flex-col">
-                      <span className="text-xs font-bold text-gray-900">Push payment initiated</span>
-                      <span className="text-[10px] font-mono text-emerald-600 mt-0.5">{simulationStep}</span>
-                    </div>
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={actionLoading}
-                  className="w-full py-3 rounded-xl bg-emerald-500 text-white font-mono text-xs font-bold uppercase tracking-widest hover:bg-emerald-600 transition-colors disabled:opacity-50"
-                >
-                  {actionLoading ? "Processing payment..." : "Initiate Deposit"}
-                </button>
-              </form>
-            )}
-
-            {/* WITHDRAW FORM */}
-            {activeModal === 'withdraw' && (
-              <form onSubmit={handleWithdraw} className="flex flex-col gap-4">
-                <div className="flex items-center gap-2 border-b border-outline-variant/60 pb-3">
-                  <ArrowUpRight className="w-5 h-5 text-rose-500" />
-                  <h3 className="font-sans font-bold text-base text-gray-900">Withdraw Real Cash to MoMo</h3>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-[11px] font-mono uppercase tracking-wider text-gray-500">Amount to Cash Out (₵)</label>
-                    <input
-                      type="number"
-                      required
-                      placeholder="e.g. 20"
-                      min="0.01"
-                      step="0.01"
-                      onKeyDown={(e) => ['-', '+', 'e', 'E'].includes(e.key) && e.preventDefault()}
-                      className="w-full p-3 rounded-xl border border-outline-variant/60 font-sans text-sm outline-none focus:border-rose-500"
-                      value={amount}
-                      onChange={(e) => {
-                        const v = e.target.value;
-                        if (v === '' || parseFloat(v) > 0) setAmount(v);
-                      }}
-                      disabled={actionLoading}
-                    />
-                    <span className="text-[9px] text-[#888] font-mono">Spendable Balance: ₵{currentUser.walletBalance.toFixed(2)}</span>
-                  </div>
-
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-[11px] font-mono uppercase tracking-wider text-gray-500">Payout Network</label>
-                    <select
-                      className="w-full p-3 rounded-xl border border-outline-variant/60 bg-white font-sans text-sm outline-none"
-                      value={network}
-                      onChange={(e) => setNetwork(e.target.value)}
-                      disabled={actionLoading}
-                    >
-                      <option value="mtn">MTN Mobile Money</option>
-                      <option value="telecel">Telecel Cash</option>
-                      <option value="tigo">AirtelTigo Money</option>
-                    </select>
-                  </div>
-
-                  <div className="flex flex-col gap-1.5 sm:col-span-2">
-                    <label className="text-[11px] font-mono uppercase tracking-wider text-gray-500">MoMo Destination Account</label>
-                    <div className="relative">
-                      <Phone className="absolute left-3 top-3.5 w-4 h-4 text-gray-400" />
-                      <input
-                        type="tel"
-                        required
-                        placeholder="e.g. 0551122334"
-                        className="w-full pl-10 pr-4 p-3 rounded-xl border border-outline-variant/60 font-sans text-sm outline-none focus:border-rose-500"
-                        value={phoneNumber}
-                        onChange={(e) => setPhoneNumber(e.target.value)}
-                        disabled={actionLoading}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="p-3 bg-[#FCF8F2] border border-[#F0D5B5]/60 rounded-xl flex gap-2">
-                  <Info className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
-                  <p className="text-[10px] text-amber-800 leading-relaxed">
-                    Withdrawals are submitted for administrative verification to comply with campus regulations and safety policies. Upon admin approval, funds are immediately disbursed to your mobile money number.
-                  </p>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={actionLoading}
-                  className="w-full py-3 rounded-xl bg-rose-500 text-white font-mono text-xs font-bold uppercase tracking-widest hover:bg-rose-600 transition-colors disabled:opacity-50"
-                >
-                  {actionLoading ? "Processing Cash-Out..." : "Withdraw Real Cash"}
-                </button>
-              </form>
-            )}
-
-            {/* P2P TRANSFER FORM */}
-            {activeModal === 'transfer' && (
-              <form onSubmit={handleTransfer} className="flex flex-col gap-4">
-                <div className="flex items-center gap-2 border-b border-outline-variant/60 pb-3">
-                  <ArrowLeftRight className="w-5 h-5 text-amber-500" />
-                  <h3 className="font-sans font-bold text-base text-gray-900">Send Coins (Peer-to-Peer Transfer)</h3>
-                </div>
-
-                {/* Step A: Find Recipient */}
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-[11px] font-mono uppercase tracking-wider text-gray-500">Find Recipient student on campus</label>
-                  <div className="flex gap-2">
-                    <div className="relative flex-grow">
-                      <Search className="absolute left-3 top-3.5 w-4 h-4 text-gray-400" />
-                      <input
-                        type="text"
-                        placeholder="Search student Name, Email, or Student ID"
-                        className="w-full pl-10 pr-4 p-3 rounded-xl border border-outline-variant/60 font-sans text-sm outline-none focus:border-amber-500"
-                        value={recipientInput}
-                        onChange={(e) => setRecipientInput(e.target.value)}
-                        disabled={actionLoading || recipientSearchLoading}
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleSearchRecipient}
-                      disabled={recipientSearchLoading || actionLoading || !recipientInput.trim()}
-                      className="px-4 bg-[#1F1F1F] hover:bg-black text-white rounded-xl font-mono text-[11px] font-bold uppercase tracking-wider transition-colors disabled:opacity-50"
-                    >
-                      {recipientSearchLoading ? "Searching..." : "Find"}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Recipient Confirmation Box */}
-                {recipientFound && (
-                  <div className="p-4 bg-emerald-500/10 border border-emerald-500/20 rounded-xl flex items-center justify-between">
-                    <div className="flex flex-col">
-                      <span className="text-[10px] font-mono text-emerald-600 uppercase tracking-widest font-extrabold flex items-center gap-1">
-                        <Check className="w-3.5 h-3.5" /> Recipient Confirmed
+                  <div className="flex flex-col items-end gap-1">
+                    <span className={`text-sm font-black font-mono ${badge.sign === '+' ? 'text-emerald-600' : 'text-rose-500'}`}>
+                      {badge.sign}{tx.amountInGhs.toFixed(2)} <span className="text-[10px] font-bold">Bobs</span>
+                    </span>
+                    {isPending ? (
+                      <span className="text-[9px] font-bold uppercase tracking-wider text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded-md flex items-center gap-1">
+                        <Clock className="w-2.5 h-2.5" /> Pending
                       </span>
-                      <span className="text-sm font-bold text-gray-900 mt-1">{recipientFound.name}</span>
-                      <span className="text-[10px] text-gray-500 font-mono">{recipientFound.email}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setRecipientFound(null)}
-                      className="text-[10px] text-red-500 font-bold font-mono uppercase tracking-wider"
-                    >
-                      Change
-                    </button>
+                    ) : (
+                      <span className="text-[9px] font-bold uppercase tracking-wider text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded-md flex items-center gap-1">
+                        <CheckCircle className="w-2.5 h-2.5" /> Done
+                      </span>
+                    )}
                   </div>
-                )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
 
-                {/* Amount input, shown only if recipient is confirmed */}
-                {recipientFound && (
-                  <div className="flex flex-col gap-1.5 animate-fade-in">
-                    <label className="text-[11px] font-mono uppercase tracking-wider text-gray-500">Amount of Coins to Send (₵)</label>
-                    <input
-                      type="number"
-                      required
-                      placeholder="e.g. 15"
-                      min="0.01"
-                      step="0.01"
-                      onKeyDown={(e) => ['-', '+', 'e', 'E'].includes(e.key) && e.preventDefault()}
-                      className="w-full p-3 rounded-xl border border-outline-variant/60 font-sans text-sm outline-none focus:border-amber-500"
-                      value={amount}
-                      onChange={(e) => {
-                        const v = e.target.value;
-                        if (v === '' || parseFloat(v) > 0) setAmount(v);
-                      }}
-                      disabled={actionLoading}
-                    />
-                    <span className="text-[9px] text-[#888] font-mono">Available Balance: ₵{currentUser.walletBalance.toFixed(2)}</span>
-                  </div>
-                )}
-
-                <div className="p-3 bg-[#FCF8F2] border border-[#F0D5B5]/60 rounded-xl flex gap-2 mb-2">
-                  <Info className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
-                  <p className="text-[10px] text-amber-800 leading-relaxed">
-                    Transfers under <strong>₵10</strong> are <strong>instant</strong> — no admin required. Larger transfers are held in escrow for admin review before delivery.
-                  </p>
+      {/* ── Modals ──────────────────────────────────────────────────────── */}
+      <AnimatePresence>
+        {modal !== 'none' && (
+          <motion.div
+            key="modal-backdrop"
+            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-4"
+            onClick={(e) => { if (e.target === e.currentTarget) close(); }}
+          >
+            <motion.div
+              key="modal-panel"
+              initial={{ opacity: 0, y: 40 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 40 }}
+              className="w-full max-w-md bg-white rounded-3xl shadow-2xl overflow-hidden"
+            >
+              {/* Modal header */}
+              <div className="flex items-center justify-between px-6 py-4 border-b border-outline-variant/20">
+                <div className="flex items-center gap-2">
+                  <BobCoin className="w-5 h-5" />
+                  <h3 className="font-bold text-base text-on-surface">
+                    {modal === 'buy' ? 'Buy Bobs' : modal === 'cashout' ? 'Cash Out Bobs' : 'Send Bobs'}
+                  </h3>
                 </div>
-
-                <button
-                  type="submit"
-                  disabled={actionLoading || !recipientFound}
-                  className="w-full py-3 rounded-xl bg-amber-500 text-white font-mono text-xs font-bold uppercase tracking-widest hover:bg-amber-600 transition-colors disabled:opacity-50"
-                >
-                  {actionLoading ? "Submitting..." : parseFloat(amount) < 10 && parseFloat(amount) > 0 ? "Send Instantly ⚡" : "Send Coins (Needs Admin Review)"}
+                <button onClick={close} className="p-1.5 rounded-full text-brand-secondary hover:bg-brand-bg hover:text-on-surface transition-colors">
+                  <X className="w-4 h-4" />
                 </button>
-              </form>
-            )}
+              </div>
+
+              <div className="p-6 flex flex-col gap-4 max-h-[70vh] overflow-y-auto">
+
+                {/* ── BUY BOBS ──────────────────────────────────────────── */}
+                {modal === 'buy' && (
+                  <form onSubmit={handleBuy} className="flex flex-col gap-4">
+                    {/* Rate callout */}
+                    <div className="flex items-center gap-3 p-3 bg-amber-50 rounded-xl border border-amber-200">
+                      <BobCoin className="w-6 h-6 shrink-0" />
+                      <p className="text-xs text-amber-800 font-semibold leading-snug">
+                        You pay <strong>₵1 GHS</strong> and receive <strong>1 Bob</strong>.<br />
+                        Bobs are credited automatically after MoMo PIN confirmation.
+                      </p>
+                    </div>
+
+                    {/* Amount */}
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-xs font-bold text-brand-secondary uppercase tracking-wider">Amount (GHS = Bobs)</label>
+                      <div className="relative">
+                        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-brand-secondary">₵</span>
+                        <input type="number" required min="1" step="1"
+                          placeholder="e.g. 50"
+                          value={amount}
+                          onChange={e => setAmount(e.target.value)}
+                          disabled={busy}
+                          className="w-full pl-8 pr-20 py-3 rounded-xl border border-outline-variant/40 text-sm font-bold outline-none focus:ring-2 focus:ring-emerald-400"
+                        />
+                        <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-lg">
+                          = {amount ? parseFloat(amount).toFixed(0) : '0'} Bobs
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Network */}
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-xs font-bold text-brand-secondary uppercase tracking-wider">MoMo Network</label>
+                      <div className="grid grid-cols-3 gap-2">
+                        {NETWORKS.map(n => (
+                          <button key={n.value} type="button"
+                            onClick={() => setNetwork(n.value)}
+                            className={`py-2.5 rounded-xl text-xs font-bold border-2 transition-all ${
+                              network === n.value ? 'border-primary' : 'border-outline-variant/30'
+                            }`}
+                            style={network === n.value ? { backgroundColor: n.color, color: n.text, borderColor: n.color } : {}}
+                          >
+                            {n.value === 'mtn' ? 'MTN' : n.value === 'telecel' ? 'Telecel' : 'AirtelTigo'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Phone */}
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-xs font-bold text-brand-secondary uppercase tracking-wider">MoMo Phone Number</label>
+                      <div className="relative">
+                        <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-brand-secondary" />
+                        <input type="tel" required placeholder="0244123456"
+                          value={phone} onChange={e => setPhone(e.target.value)} disabled={busy}
+                          className="w-full pl-9 pr-4 py-3 rounded-xl border border-outline-variant/40 text-sm font-mono font-bold outline-none focus:ring-2 focus:ring-emerald-400"
+                        />
+                      </div>
+                    </div>
+
+                    {step && (
+                      <div className="flex items-center gap-2 p-3 bg-emerald-50 rounded-xl border border-emerald-200 text-xs text-emerald-700 font-medium animate-pulse">
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                        {step}
+                      </div>
+                    )}
+
+                    <button type="submit" disabled={busy}
+                      className="w-full py-3.5 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl font-bold text-sm transition-all disabled:opacity-50 flex items-center justify-center gap-2">
+                      {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowDownLeft className="w-4 h-4" />}
+                      {busy ? 'Processing…' : `Buy ${amount ? parseFloat(amount).toFixed(0) : '—'} Bobs`}
+                    </button>
+                  </form>
+                )}
+
+                {/* ── CASH OUT ──────────────────────────────────────────── */}
+                {modal === 'cashout' && (
+                  <form onSubmit={handleCashout} className="flex flex-col gap-4">
+                    {/* Fee callout */}
+                    <div className="flex gap-2 p-3 bg-amber-50 rounded-xl border border-amber-200">
+                      <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <p className="text-xs text-amber-800 leading-snug">
+                        5% platform fee applies on cashout. <br />
+                        <strong>Example:</strong> Cash out 100 Bobs → receive ₵95.00 on MoMo.
+                      </p>
+                    </div>
+
+                    {/* Balance */}
+                    <div className="flex items-center justify-between p-3 bg-brand-bg rounded-xl border border-outline-variant/20">
+                      <span className="text-xs text-brand-secondary font-bold">Available</span>
+                      <div className="flex items-center gap-1.5">
+                        <BobCoin className="w-4 h-4" />
+                        <span className="text-sm font-black text-on-surface">{balance.toFixed(2)} Bobs</span>
+                      </div>
+                    </div>
+
+                    {/* Amount */}
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-xs font-bold text-brand-secondary uppercase tracking-wider">Bobs to Cash Out</label>
+                      <div className="relative">
+                        <BobCoin className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4" />
+                        <input type="number" required min="1" step="1"
+                          placeholder="e.g. 50"
+                          value={amount}
+                          onChange={e => setAmount(e.target.value)} disabled={busy}
+                          className="w-full pl-9 pr-28 py-3 rounded-xl border border-outline-variant/40 text-sm font-bold outline-none focus:ring-2 focus:ring-rose-400"
+                        />
+                        {amount && parseFloat(amount) > 0 && (
+                          <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-lg whitespace-nowrap">
+                            → ₵{(parseFloat(amount) * 0.95).toFixed(2)}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[10px] text-brand-secondary font-mono">You receive 95% after fee</p>
+                    </div>
+
+                    {/* Network */}
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-xs font-bold text-brand-secondary uppercase tracking-wider">Payout Network</label>
+                      <div className="grid grid-cols-3 gap-2">
+                        {NETWORKS.map(n => (
+                          <button key={n.value} type="button" onClick={() => setNetwork(n.value)}
+                            className={`py-2.5 rounded-xl text-xs font-bold border-2 transition-all ${
+                              network === n.value ? 'border-primary' : 'border-outline-variant/30'
+                            }`}
+                            style={network === n.value ? { backgroundColor: n.color, color: n.text, borderColor: n.color } : {}}>
+                            {n.value === 'mtn' ? 'MTN' : n.value === 'telecel' ? 'Telecel' : 'AirtelTigo'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Phone */}
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-xs font-bold text-brand-secondary uppercase tracking-wider">MoMo Number to Receive Cash</label>
+                      <div className="relative">
+                        <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-brand-secondary" />
+                        <input type="tel" required placeholder="0244123456"
+                          value={phone} onChange={e => setPhone(e.target.value)} disabled={busy}
+                          className="w-full pl-9 pr-4 py-3 rounded-xl border border-outline-variant/40 text-sm font-mono font-bold outline-none focus:ring-2 focus:ring-rose-400"
+                        />
+                      </div>
+                    </div>
+
+                    <button type="submit" disabled={busy}
+                      className="w-full py-3.5 bg-rose-500 hover:bg-rose-600 text-white rounded-xl font-bold text-sm transition-all disabled:opacity-50 flex items-center justify-center gap-2">
+                      {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowUpRight className="w-4 h-4" />}
+                      {busy ? 'Processing…' : `Cash Out ${amount ? parseFloat(amount).toFixed(0) : '—'} Bobs`}
+                    </button>
+                  </form>
+                )}
+
+                {/* ── SEND BOBS ─────────────────────────────────────────── */}
+                {modal === 'send' && (
+                  <form onSubmit={handleSend} className="flex flex-col gap-4">
+                    {/* Info */}
+                    <div className="flex gap-2 p-3 bg-amber-50 rounded-xl border border-amber-200">
+                      <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <p className="text-xs text-amber-800 leading-snug">
+                        Transfers up to <strong>10 Bobs</strong> are instant. Larger amounts require admin approval.
+                      </p>
+                    </div>
+
+                    {/* Search */}
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-xs font-bold text-brand-secondary uppercase tracking-wider">Find Recipient</label>
+                      <div className="flex gap-2">
+                        <div className="relative flex-1">
+                          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-brand-secondary" />
+                          <input type="text" placeholder="Name, email or student ID"
+                            value={query} onChange={e => setQuery(e.target.value)}
+                            disabled={searching || !!recipient}
+                            className="w-full pl-9 pr-4 py-3 rounded-xl border border-outline-variant/40 text-sm outline-none focus:ring-2 focus:ring-amber-400"
+                          />
+                        </div>
+                        {!recipient && (
+                          <button type="button" onClick={handleSearch} disabled={searching || query.trim().length < 2}
+                            className="px-4 bg-on-surface text-white rounded-xl text-xs font-bold disabled:opacity-40 hover:bg-black transition-colors">
+                            {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Find'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Recipient card */}
+                    {recipient && (
+                      <div className="flex items-center justify-between p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
+                        <div className="flex items-center gap-2">
+                          <div className="w-8 h-8 bg-emerald-500 rounded-full flex items-center justify-center text-white font-bold text-sm">
+                            {recipient.name.charAt(0).toUpperCase()}
+                          </div>
+                          <div>
+                            <p className="text-xs font-bold text-on-surface">{recipient.name}</p>
+                            <p className="text-[10px] text-brand-secondary font-mono">{recipient.email}</p>
+                          </div>
+                        </div>
+                        <button type="button" onClick={() => { setRecipient(null); setQuery(''); }}
+                          className="text-xs font-bold text-rose-500 hover:text-rose-700">
+                          Change
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Amount */}
+                    {recipient && (
+                      <div className="flex flex-col gap-1.5">
+                        <label className="text-xs font-bold text-brand-secondary uppercase tracking-wider">Bobs to Send</label>
+                        <div className="relative">
+                          <BobCoin className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4" />
+                          <input type="number" required min="0.01" step="0.01"
+                            placeholder="e.g. 10"
+                            value={amount} onChange={e => setAmount(e.target.value)} disabled={busy}
+                            className="w-full pl-9 pr-4 py-3 rounded-xl border border-outline-variant/40 text-sm font-bold outline-none focus:ring-2 focus:ring-amber-400"
+                          />
+                        </div>
+                        <p className="text-[10px] text-brand-secondary font-mono">
+                          Balance: {balance.toFixed(2)} Bobs
+                          {amount && parseFloat(amount) > 0 && ` → after: ${(balance - parseFloat(amount)).toFixed(2)} Bobs`}
+                        </p>
+                      </div>
+                    )}
+
+                    <button type="submit" disabled={busy || !recipient || !amount}
+                      className="w-full py-3.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold text-sm transition-all disabled:opacity-50 flex items-center justify-center gap-2">
+                      {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowLeftRight className="w-4 h-4" />}
+                      {busy ? 'Sending…' : recipient ? `Send ${amount ? parseFloat(amount).toFixed(2) : '—'} Bobs to ${recipient.name}` : 'Find a recipient first'}
+                    </button>
+                  </form>
+                )}
+
+                {/* Error / Success */}
+                {error && (
+                  <div className="flex items-start gap-2 p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700">
+                    <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    {error}
+                  </div>
+                )}
+                {success && (
+                  <div className="flex items-start gap-2 p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-700">
+                    <CheckCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    {success}
+                  </div>
+                )}
+              </div>
+            </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
-
-      {/* Success/Error Alerts inside transaction screen */}
-      {successMessage && (
-        <div className="p-4 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-2xl flex items-center gap-3 animate-fade-in shadow-sm">
-          <CheckCircle className="w-5 h-5 text-emerald-500 flex-shrink-0" />
-          <span className="text-xs font-bold">{successMessage}</span>
-        </div>
-      )}
-
-      {errorMessage && (
-        <div className="p-4 bg-rose-50 border border-rose-200 text-rose-800 rounded-2xl flex items-center gap-3 animate-fade-in shadow-sm">
-          <XCircle className="w-5 h-5 text-rose-500 flex-shrink-0" />
-          <span className="text-xs font-bold">{errorMessage}</span>
-        </div>
-      )}
-
-      {/* Transaction History Section */}
-      <section className="bg-white rounded-2xl border border-outline-variant/40 p-6 shadow-sm flex flex-col gap-4">
-        <div className="flex justify-between items-center border-b border-outline-variant/40 pb-3">
-          <h3 className="font-display font-semibold text-xs text-gray-900 uppercase tracking-widest flex items-center gap-2">
-            <Clock className="w-4 h-4 text-[#888]" />
-            Transaction History
-          </h3>
-          <span className="text-[9px] font-mono font-bold text-[#888] bg-gray-100 px-2 py-0.5 rounded-full">
-            {transactions.length} items
-          </span>
-        </div>
-
-        <div className="flex flex-col divide-y divide-[#F0F0F0] max-h-[420px] overflow-y-auto">
-          {loadingTransactions ? (
-            <div className="p-12 text-center flex flex-col items-center justify-center">
-              <Loader2 className="w-8 h-8 text-primary animate-spin mb-2" />
-              <p className="text-xs text-gray-500 font-mono">Syncing secure transaction logs...</p>
-            </div>
-          ) : transactions.length === 0 ? (
-            <div className="p-12 text-center flex flex-col items-center justify-center">
-              <CreditCard className="w-10 h-10 text-gray-300 mb-2" />
-              <p className="text-xs text-gray-500 font-bold">No transactions found</p>
-              <p className="text-[10px] text-[#888] mt-1 max-w-[240px]">
-                Initiate a deposit using Ghana Mobile Money to start sending and receiving coins in real time!
-              </p>
-            </div>
-          ) : (
-            transactions.map((tx) => {
-              const badge = getTxTypeBadge(tx.type);
-              const txTimeStr = new Date(tx.timestamp).toLocaleString([], {
-                month: 'short',
-                day: 'numeric',
-                hour: '2-digit',
-                minute: '2-digit'
-              });
-
-              return (
-                <div key={tx.id} className="py-3.5 flex justify-between items-center gap-4 hover:bg-[#FAF9F6]/30 px-1 transition-colors">
-                  <div className="flex items-center gap-3">
-                    {/* Icon matching type */}
-                    <div className={`w-9 h-9 rounded-full flex items-center justify-center border ${
-                      tx.type === 'deposit' || tx.type === 'transfer_receive' || tx.type === 'escrow_release'
-                        ? 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20'
-                        : tx.type === 'withdrawal' || tx.type === 'transfer_send'
-                        ? 'bg-rose-500/10 text-rose-600 border-rose-500/20'
-                        : 'bg-slate-500/10 text-slate-600 border-slate-500/20'
-                    }`}>
-                      {tx.type === 'deposit' && <ArrowDownLeft className="w-4 h-4" />}
-                      {tx.type === 'withdrawal' && <ArrowUpRight className="w-4 h-4" />}
-                      {tx.type === 'transfer_send' && <Send className="w-4 h-4" />}
-                      {tx.type === 'transfer_receive' && <ArrowDownLeft className="w-4 h-4" />}
-                      {tx.type === 'escrow_payment' && <CreditCard className="w-4 h-4" />}
-                      {tx.type === 'escrow_release' && <Sparkles className="w-4 h-4" />}
-                    </div>
-
-                    <div className="flex flex-col min-w-0">
-                      <span className="text-xs font-bold text-gray-900 truncate">
-                        {tx.type === 'deposit' && `Loaded wallet via ${tx.momoNetwork?.toUpperCase() || 'MoMo'}`}
-                        {tx.type === 'withdrawal' && `Cashed out to ${tx.momoNumber}`}
-                        {tx.type === 'transfer_send' && `Sent to ${tx.recipientName || 'Student'}`}
-                        {tx.type === 'transfer_receive' && `Received from ${tx.senderName || 'Student'}`}
-                        {tx.type === 'escrow_payment' && `Paid escrow (Ref: ${tx.reference?.slice(0, 8)})`}
-                        {tx.type === 'escrow_release' && `Released escrow (Job complete)`}
-                      </span>
-                      <span className="text-[9px] font-mono text-[#888] mt-0.5">{txTimeStr}</span>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-col items-end flex-shrink-0">
-                    <span className={`text-xs font-mono font-bold ${
-                      badge.sign === '+' ? 'text-emerald-600' : 'text-rose-600'
-                    }`}>
-                      {badge.sign}₵{tx.amount.toFixed(2)}
-                    </span>
-                    <span className={`text-[8px] font-mono uppercase tracking-wider font-extrabold mt-1 px-1.5 py-0.5 rounded flex items-center gap-0.5 ${
-                      tx.status === 'completed'
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : tx.status === 'failed'
-                        ? 'bg-rose-100 text-rose-800'
-                        : tx.status === 'pending_approval'
-                        ? 'bg-violet-100 text-violet-800 animate-pulse'
-                        : tx.status === 'pending_payment'
-                        ? 'bg-sky-100 text-sky-800 animate-pulse'
-                        : 'bg-amber-100 text-amber-800'
-                    }`}>
-                      {tx.status === 'pending_payment'
-                        ? '📲 Awaiting PIN'
-                        : tx.status === 'pending_approval'
-                        ? '⏳ Admin Review'
-                        : tx.status === 'completed'
-                        ? '✓ Completed'
-                        : tx.status === 'failed'
-                        ? '✗ Failed'
-                        : tx.status}
-                    </span>
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-      </section>
-
     </div>
   );
 }

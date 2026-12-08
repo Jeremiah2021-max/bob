@@ -539,8 +539,8 @@ export default function PostRequestModal({ isOpen, onClose, onSubmit, user }: Po
 
               {/* Token escrow note */}
               <div className="bg-brand-bg rounded-xl p-3 border border-outline-variant/20 text-[11px] text-brand-secondary flex justify-between items-center">
-                <span>Tokens to hold in escrow:</span>
-                <span className="font-mono font-bold text-primary">{(Number(budget) || 0).toFixed(2)} tokens</span>
+                <span>Bobs to hold in escrow:</span>
+                <span className="font-mono font-bold text-primary">{(Number(budget) || 0).toFixed(2)} Bobs</span>
               </div>
 
               {paymentError && (
@@ -589,7 +589,7 @@ export default function PostRequestModal({ isOpen, onClose, onSubmit, user }: Po
               ) : (
                 <Rocket className="w-4 h-4" />
               )}
-              <span>Post Request ({budget ? `${Number(budget).toFixed(0)} tokens` : '0 tokens'})</span>
+              <span>Post Request ({budget ? `${Number(budget).toFixed(0)} Bobs` : '0 Bobs'})</span>
             </button>
           )}
         </footer>

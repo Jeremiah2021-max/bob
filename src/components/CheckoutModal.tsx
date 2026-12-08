@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, ShieldCheck, CheckCircle, Star, Coins, AlertCircle } from 'lucide-react';
+import { X, ShieldCheck, CheckCircle, Star, AlertCircle } from 'lucide-react';
 import { Listing, User, Booking } from '../types';
 
 interface CheckoutModalProps {
@@ -82,21 +82,21 @@ export default function CheckoutModal({
           <div className="bg-white border border-outline-variant/30 rounded-2xl p-4 flex flex-col gap-3 text-xs text-brand-secondary">
             <div className="flex justify-between">
               <span>Service price</span>
-              <span className="font-mono font-bold text-on-surface">{price.toFixed(2)} tokens</span>
+              <span className="font-mono font-bold text-on-surface">{price.toFixed(2)} Bobs</span>
             </div>
             <div className="flex justify-between">
               <span>Platform fee (5%)</span>
-              <span className="font-mono font-bold text-on-surface">+{clientFee.toFixed(2)} tokens</span>
+              <span className="font-mono font-bold text-on-surface">+{clientFee.toFixed(2)} Bobs</span>
             </div>
             <div className="h-px bg-outline-variant/20" />
             <div className="flex justify-between items-baseline">
               <span className="font-bold text-sm text-on-surface">Total deducted</span>
-              <span className="font-mono font-bold text-lg text-primary">{totalTokens.toFixed(2)} tokens</span>
+              <span className="font-mono font-bold text-lg text-primary">{totalTokens.toFixed(2)} Bobs</span>
             </div>
             <div className="flex justify-between items-center pt-1 border-t border-outline-variant/10">
               <span>Your balance</span>
               <span className={`font-mono font-bold ${hasBalance ? 'text-brand-success' : 'text-brand-error'}`}>
-                {user.walletBalance.toFixed(2)} tokens
+                {user.walletBalance.toFixed(2)} Bobs
               </span>
             </div>
           </div>
@@ -112,7 +112,7 @@ export default function CheckoutModal({
           {!hasBalance && (
             <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex gap-2 text-xs text-amber-800">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
-              <span>Not enough tokens. Go to <strong>Profile → Buy Tokens</strong> to top up your wallet first.</span>
+              <span>Not enough Bobs. Go to <strong>Wallet → Buy Bobs</strong> to top up first.</span>
             </div>
           )}
 
@@ -137,14 +137,13 @@ export default function CheckoutModal({
               </span>
             ) : (
               <>
-                <Coins className="w-4 h-4" />
-                <span>Confirm & Use {totalTokens.toFixed(2)} Tokens</span>
+                <span>Confirm & Use {totalTokens.toFixed(2)} Bobs</span>
               </>
             )}
           </button>
 
           <p className="text-[10px] text-brand-secondary text-center">
-            Tokens are held in escrow and released to the worker after job completion.
+            Bobs are held in escrow and released to the worker after job completion.
           </p>
         </main>
       </div>
