@@ -3,14 +3,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { 
-  X, ArrowLeft, ArrowRight, MapPin, CheckCircle, Info, 
+  X, ArrowLeft, ArrowRight, MapPin, Info, 
   BookOpen, Sparkles, Rocket, DollarSign, Clock, Shirt, Footprints, ShoppingBag,
-  Smartphone, AlertCircle, Loader2
-} from 'lucide-react';import { Request, User, DEFAULT_GIG_CATEGORIES } from '../types';
-
-const API_BASE = (import.meta as any).env?.VITE_API_URL || 'http://localhost:3000';
+} from 'lucide-react';
+import { Request, User, DEFAULT_GIG_CATEGORIES } from '../types';
 
 
 interface PostRequestModalProps {
@@ -36,43 +34,9 @@ export default function PostRequestModal({ isOpen, onClose, onSubmit, user }: Po
   const [offCampusAddress, setOffCampusAddress] = useState('');
   const [agreedTerms, setRefTerms] = useState(true);
 
-  // Mobile Money integration states
-  const [momoNumber, setMomoNumber] = useState('');
-  const [momoNetwork, setMomoNetwork] = useState<'mtn' | 'telecel'>('mtn');
-  const [phoneError, setPhoneError] = useState('');
+  // Mobile Money states removed — payment now uses wallet tokens
   const [paymentError, setPaymentError] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
-  const [paymentState, setPaymentState] = useState<'Idle' | 'Waiting' | 'Approved' | 'Failed' | 'OTPRequired' | 'PINRequired'>('Idle');
-  const [activeRequestId, setActiveRequestId] = useState<string | null>(null);
-  const [otpValue, setOtpValue] = useState('');
-  const [pinValue, setPinValue] = useState('');
-  const [paystackReference, setPaystackReference] = useState('');
-  const [isSubmittingAuthStep, setIsSubmittingAuthStep] = useState(false);
-  const [authErrorMessage, setAuthErrorMessage] = useState('');
-
-  // ⚠️ useEffect must come BEFORE any early return to comply with React rules of hooks
-  useEffect(() => {
-    if (!activeRequestId) return;
-    const interval = setInterval(async () => {
-      try {
-        const res = await fetch(`${API_BASE}/api/bookings/requests/${activeRequestId}`, { credentials: 'include' });
-        if (!res.ok) return;
-        const data = await res.json();
-        const status = data.request?.paymentStatus || data.paymentStatus;
-        if (status === 'Paid' || status === 'SUCCESS') {
-          setPaymentState('Approved');
-          setIsProcessing(false);
-          clearInterval(interval);
-        } else if (status === 'Failed' || status === 'FAILED') {
-          setPaymentState('Failed');
-          setIsProcessing(false);
-          setPaymentError('Mobile Money payment authorization failed. Please try again.');
-          clearInterval(interval);
-        }
-      } catch {}
-    }, 3000);
-    return () => clearInterval(interval);
-  }, [activeRequestId]);
 
   if (!isOpen) return null;
 
@@ -80,204 +44,47 @@ export default function PostRequestModal({ isOpen, onClose, onSubmit, user }: Po
   const resolvedCategory = customCategory.trim() ? customCategory.trim() : category;
 
   const handleNext = () => {
-    if (step < 3) {
-      setStep(step + 1);
-    }
+    if (step < 2) setStep(step + 1);
   };
 
   const handleBack = () => {
-    if (step > 1) {
-      setStep(step - 1);
-    }
+    if (step > 1) setStep(step - 1);
   };
 
   const handleSubmit = async () => {
     if (!description || !budget || !locationName || !agreedTerms) return;
 
-    const phoneClean = momoNumber.trim().replace(/\D/g, '');
-    if (!phoneClean) {
-      setPhoneError('Mobile Money phone number is required.');
-      return;
-    }
-    // Ghanaian phone validation (starts with 0 or 233, 9 to 12 digits total)
-    if (!/^(0|233)?[235][0-9]{8}$/.test(phoneClean)) {
-      setPhoneError('Please enter a valid Ghanaian phone number (e.g., 0541234567).');
-      return;
-    }
-
-    setPhoneError('');
     setIsProcessing(true);
     setPaymentError('');
 
     try {
-      console.log('[PostRequestModal] Dispatching Custom Request payment push request to server...');
-      const response = await fetch(`${API_BASE}/api/requests/initiate`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          category,
-          title: description.slice(0, 40) + (description.length > 40 ? '...' : ''),
-          description,
-          budget: Number(budget),
-          urgency,
-          locationName,
-          phoneNumber: phoneClean,
-          network: momoNetwork,
-          clientId: user.id || 'usr_anonymous',
-          clientName: user.name || 'Anonymous Client',
-          customerEmail: user.email || 'jerryjkm123@gmail.com',
-        }),
+      onSubmit({
+        category: resolvedCategory as any,
+        title: description.slice(0, 40) + (description.length > 40 ? '...' : ''),
+        description,
+        budget: parseFloat(budget) || 10,
+        urgency,
+        locationName,
       });
 
-      if (!response.ok) {
-        const errData = await response.json();
-        throw new Error(errData.error || errData.message || 'Payment initiation failed.');
-      }
-
-      const data = await response.json();
-      console.log('[PostRequestModal] Request payment push initiated:', data);
-
-      if (data.success && data.requestId) {
-        setActiveRequestId(data.requestId);
-        setPaystackReference(data.referenceNumber || data.requestId);
-        
-        if (data.paystackStatus === 'send_otp') {
-          setPaymentState('OTPRequired');
-        } else if (data.paystackStatus === 'send_pin') {
-          setPaymentState('PINRequired');
-        } else {
-          setPaymentState('Waiting');
-        }
-      } else {
-        throw new Error(data.message || 'Failed to trigger Mobile Money push notification.');
-      }
+      // Reset
+      setCategory('errands');
+      setCustomCategory('');
+      setDescription('');
+      setBudget('');
+      setUrgency('ASAP');
+      setLocationName('');
+      setSelectedSchool('');
+      setSchoolSearch('');
+      setLocationType('campus');
+      setOffCampusAddress('');
+      setStep(1);
+      onClose();
     } catch (err: any) {
-      console.error('[PostRequestModal] Request payment initialization error:', err);
-      setPaymentError(err.message || 'Unable to connect to payment server. Please verify keys or try again.');
+      setPaymentError(err.message || 'Failed to post request.');
+    } finally {
       setIsProcessing(false);
     }
-  };
-
-  const handleSubmitOTP = async () => {
-    if (!otpValue.trim()) {
-      setAuthErrorMessage('Please enter the verification code (OTP).');
-      return;
-    }
-
-    setIsSubmittingAuthStep(true);
-    setAuthErrorMessage('');
-
-    try {
-      console.log(`[PostRequestModal] Submitting OTP for request: ${activeRequestId}, reference: ${paystackReference}`);
-      const response = await fetch(`${API_BASE}/api/bookings/submit-otp`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          bookingId: activeRequestId,
-          otp: otpValue.trim(),
-          reference: paystackReference,
-        }),
-      });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.message || 'OTP verification failed.');
-      }
-
-      console.log('[PostRequestModal] OTP submitted successfully:', data);
-
-      if (data.paystackStatus === 'send_pin') {
-        setPaymentState('PINRequired');
-        setAuthErrorMessage('');
-        setPinValue('');
-      } else if (data.paystackStatus === 'success' || data.paystackStatus === 'pending' || data.paystackStatus === 'Waiting' || !data.paystackStatus) {
-        setPaymentState('Waiting');
-      } else {
-        setPaymentState('Waiting');
-      }
-    } catch (err: any) {
-      console.error('[PostRequestModal] Error submitting OTP:', err);
-      setAuthErrorMessage(err.message || 'Verification failed. Please check the code and try again.');
-    } finally {
-      setIsSubmittingAuthStep(false);
-    }
-  };
-
-  const handleSubmitPIN = async () => {
-    if (!pinValue.trim()) {
-      setAuthErrorMessage('Please enter your Mobile Money PIN.');
-      return;
-    }
-
-    setIsSubmittingAuthStep(true);
-    setAuthErrorMessage('');
-
-    try {
-      console.log(`[PostRequestModal] Submitting PIN for request: ${activeRequestId}, reference: ${paystackReference}`);
-      const response = await fetch(`${API_BASE}/api/bookings/submit-pin`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          bookingId: activeRequestId,
-          pin: pinValue.trim(),
-          reference: paystackReference,
-        }),
-      });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.message || 'PIN verification failed.');
-      }
-
-      console.log('[PostRequestModal] PIN submitted successfully:', data);
-
-      if (data.paystackStatus === 'send_otp') {
-        setPaymentState('OTPRequired');
-        setAuthErrorMessage('');
-        setOtpValue('');
-      } else if (data.paystackStatus === 'success' || data.paystackStatus === 'pending' || data.paystackStatus === 'Waiting' || !data.paystackStatus) {
-        setPaymentState('Waiting');
-      } else {
-        setPaymentState('Waiting');
-      }
-    } catch (err: any) {
-      console.error('[PostRequestModal] Error submitting PIN:', err);
-      setAuthErrorMessage(err.message || 'Verification failed. Please check the PIN and try again.');
-    } finally {
-      setIsSubmittingAuthStep(false);
-    }
-  };
-
-  const handleFinish = () => {
-    // Notify parent to generate local alerts & close
-    onSubmit({
-      category: resolvedCategory as any,
-      title: description.slice(0, 40) + (description.length > 40 ? '...' : ''),
-      description,
-      budget: parseFloat(budget) || 10,
-      urgency,
-      locationName,
-    });
-
-    // Reset state
-    setCategory('errands');
-    setCustomCategory('');
-    setDescription('');
-    setBudget('');
-    setUrgency('ASAP');
-    setLocationName('');
-    setSelectedSchool('');
-    setSchoolSearch('');
-    setLocationType('campus');
-    setOffCampusAddress('');
-    setMomoNumber('');
-    setPaymentState('Idle');
-    setActiveRequestId(null);
-    setStep(1);
-    onClose();
   };
 
   return (
@@ -313,17 +120,15 @@ export default function PostRequestModal({ isOpen, onClose, onSubmit, user }: Po
         <section className="bg-white px-6 py-4 border-b border-outline-variant/10 flex justify-between items-center">
           <div>
             <p className="text-[10px] font-bold text-primary tracking-widest uppercase">
-              Step {step} of 3
+              Step {step} of 2
             </p>
             <h4 className="font-display font-bold text-base text-on-surface">
-              {step === 1 ? 'Details' : step === 2 ? 'Select Location' : 'Review & Confirm'}
+              {step === 1 ? 'Service Details' : 'Location & Confirm'}
             </h4>
           </div>
-          {/* Stepper Progress bar visual */}
           <div className="flex gap-1.5">
             <div className={`h-1.5 rounded-full transition-all duration-300 ${step >= 1 ? 'w-10 bg-primary' : 'w-6 bg-outline-variant'}`} />
             <div className={`h-1.5 rounded-full transition-all duration-300 ${step >= 2 ? 'w-10 bg-primary' : 'w-6 bg-outline-variant'}`} />
-            <div className={`h-1.5 rounded-full transition-all duration-300 ${step >= 3 ? 'w-10 bg-primary' : 'w-6 bg-outline-variant'}`} />
           </div>
         </section>
 
@@ -732,99 +537,15 @@ export default function PostRequestModal({ isOpen, onClose, onSubmit, user }: Po
                 </span>
               </label>
 
-              {/* UPFRONT PAYMENT PANEL */}
-              <div className="flex flex-col gap-2.5 bg-white border border-outline-variant/30 rounded-2xl p-4 shadow-sm">
-                <h5 className="text-xs font-bold text-on-surface flex items-center gap-1.5 border-b border-outline-variant/10 pb-2">
-                  <Smartphone className="w-4 h-4 text-primary" />
-                  <span>Upfront Mobile Money Escrow Deposit</span>
-                </h5>
-                
-                {/* Ghana local MoMo options */}
-                <div className="grid grid-cols-2 gap-2 mt-1">
-                  {/* MTN Mobile Money Option */}
-                  <label className={`flex items-center justify-between p-2.5 rounded-xl border-2 cursor-pointer transition-all ${
-                    momoNetwork === 'mtn' ? 'border-primary bg-primary/5' : 'border-outline-variant/30 bg-white hover:bg-brand-bg'
-                  }`}>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="radio"
-                        name="postMomoNetwork"
-                        checked={momoNetwork === 'mtn'}
-                        onChange={() => setMomoNetwork('mtn')}
-                        className="hidden"
-                      />
-                      <div className="w-7 h-7 bg-[#FFCC00] rounded-lg flex items-center justify-center font-black text-[9px] text-black shrink-0 select-none">
-                        MTN
-                      </div>
-                      <span className="font-bold text-[11px] text-on-surface">MTN MoMo</span>
-                    </div>
-                    {momoNetwork === 'mtn' && (
-                      <CheckCircle className="w-4 h-4 text-primary fill-primary text-white" />
-                    )}
-                  </label>
-
-                  {/* Telecel Cash Option */}
-                  <label className={`flex items-center justify-between p-2.5 rounded-xl border-2 cursor-pointer transition-all ${
-                    momoNetwork === 'telecel' ? 'border-primary bg-primary/5' : 'border-outline-variant/30 bg-white hover:bg-brand-bg'
-                  }`}>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="radio"
-                        name="postMomoNetwork"
-                        checked={momoNetwork === 'telecel'}
-                        onChange={() => setMomoNetwork('telecel')}
-                        className="hidden"
-                      />
-                      <div className="w-7 h-7 bg-[#E60000] text-white rounded-lg flex items-center justify-center font-black text-[9px] shrink-0 uppercase select-none">
-                        TELE
-                      </div>
-                      <span className="font-bold text-[11px] text-on-surface">Telecel Cash</span>
-                    </div>
-                    {momoNetwork === 'telecel' && (
-                      <CheckCircle className="w-4 h-4 text-primary fill-primary text-white" />
-                    )}
-                  </label>
-                </div>
-
-                {/* Momo Phone input */}
-                <div className="relative mt-1">
-                  <span className="absolute left-3 top-2.5 text-[10px] font-bold text-brand-secondary font-mono">
-                    GH
-                  </span>
-                  <input
-                    type="tel"
-                    value={momoNumber}
-                    onChange={(e) => {
-                      setMomoNumber(e.target.value);
-                      if (phoneError) setPhoneError('');
-                    }}
-                    className="w-full pl-9 pr-4 py-2 bg-brand-bg border border-outline-variant rounded-xl text-xs font-mono font-bold focus:outline-none focus:ring-1 focus:ring-primary focus:border-primary"
-                    placeholder="e.g. 0541234567"
-                    disabled={isProcessing}
-                  />
-                </div>
-                {phoneError ? (
-                  <p className="text-[10px] text-brand-error font-medium flex items-center gap-1">
-                    <AlertCircle className="w-3 h-3 shrink-0" />
-                    <span>{phoneError}</span>
-                  </p>
-                ) : (
-                  <p className="text-[9px] text-brand-secondary leading-normal">
-                    Enter your Ghana MoMo number. Authorization prompt will be sent via STK Push.
-                  </p>
-                )}
-
-                {/* Breakdown price note */}
-                <div className="bg-brand-bg rounded-xl p-2.5 border border-outline-variant/10 text-[11px] text-brand-secondary mt-1 flex justify-between items-center">
-                  <span>Escrow Security Deposit:</span>
-                  <span className="font-mono font-bold text-on-surface">₵{(Number(budget) || 0).toFixed(2)}</span>
-                </div>
+              {/* Token escrow note */}
+              <div className="bg-brand-bg rounded-xl p-3 border border-outline-variant/20 text-[11px] text-brand-secondary flex justify-between items-center">
+                <span>Tokens to hold in escrow:</span>
+                <span className="font-mono font-bold text-primary">{(Number(budget) || 0).toFixed(2)} tokens</span>
               </div>
 
               {paymentError && (
-                <div className="p-3 bg-rose-50 border border-brand-error/20 rounded-xl flex gap-2 text-xs text-brand-error">
-                  <AlertCircle className="w-4 h-4 text-brand-error shrink-0 mt-0.5" />
-                  <span>{paymentError}</span>
+                <div className="p-3 bg-rose-50 border border-brand-error/20 rounded-xl text-xs text-brand-error">
+                  {paymentError}
                 </div>
               )}
             </div>
@@ -843,11 +564,11 @@ export default function PostRequestModal({ isOpen, onClose, onSubmit, user }: Po
             </button>
           )}
 
-          {step < 3 ? (
+          {step < 2 ? (
             <button
               type="button"
               onClick={handleNext}
-              disabled={step === 1 ? !description || !budget : !locationName}
+              disabled={!description || !budget}
               className="px-6 py-3 bg-primary hover:bg-primary-dark text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-primary/10 flex items-center gap-1 active:scale-95 disabled:opacity-40 disabled:pointer-events-none"
             >
               <span>Continue</span>
@@ -857,220 +578,25 @@ export default function PostRequestModal({ isOpen, onClose, onSubmit, user }: Po
             <button
               type="button"
               onClick={handleSubmit}
-              disabled={!agreedTerms || isProcessing}
-              className="px-6 py-3 bg-primary hover:bg-primary-dark text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-primary/10 flex items-center gap-1.5 active:scale-95 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+              disabled={!locationName || isProcessing}
+              className="px-6 py-3 bg-primary hover:bg-primary-dark text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-primary/10 flex items-center gap-1 active:scale-95 disabled:opacity-40 disabled:pointer-events-none"
             >
-              {isProcessing && paymentState === 'Idle' ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
+              {isProcessing ? (
+                <svg className="animate-spin h-4 w-4" fill="none" viewBox="0 0 24 24">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
+                </svg>
               ) : (
                 <Rocket className="w-4 h-4" />
               )}
-              <span>Pay & Publish Gig</span>
+              <span>Post Request ({budget ? `${Number(budget).toFixed(0)} tokens` : '0 tokens'})</span>
             </button>
           )}
         </footer>
 
-        {/* ------------------ GORGEOUS GHANA MOBILE MONEY STK PUSH OVERLAY ------------------ */}
-        {paymentState !== 'Idle' && (
-          <div className="absolute inset-0 z-50 bg-black/90 backdrop-blur-md flex flex-col justify-center items-center p-6 text-center text-white animate-fade-in">
-            
-            {/* OTP VERIFICATION SCREEN */}
-            {paymentState === 'OTPRequired' && (
-              <div className="flex flex-col items-center gap-5 max-w-xs animate-scale-in">
-                <div className="relative w-16 h-16 bg-[#FFCC00]/10 rounded-full flex items-center justify-center text-[#FFCC00]">
-                  <Smartphone className="w-8 h-8 text-[#FFCC00] animate-pulse" />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <h4 className="font-display font-black text-lg tracking-tight text-[#FFCC00]">
-                    Verification Required
-                  </h4>
-                  <p className="text-xs text-gray-300 leading-relaxed font-mono">
-                    Paystack has sent a one-time verification code (OTP) to your mobile number <span className="text-white font-bold underline">{momoNumber}</span>.
-                  </p>
-                </div>
-                <div className="w-full flex flex-col gap-3">
-                  <input
-                    type="text"
-                    maxLength={10}
-                    value={otpValue}
-                    onChange={(e) => setOtpValue(e.target.value)}
-                    placeholder="Enter OTP Code"
-                    className="w-full text-center tracking-widest font-mono font-bold text-lg bg-white/10 border border-white/20 rounded-xl px-4 py-3 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-[#FFCC00]"
-                    disabled={isSubmittingAuthStep}
-                  />
-                  {authErrorMessage && (
-                    <p className="text-xs text-rose-400 font-medium font-mono">
-                      {authErrorMessage}
-                    </p>
-                  )}
-                  <button
-                    onClick={handleSubmitOTP}
-                    disabled={isSubmittingAuthStep}
-                    className="w-full py-3 bg-[#FFCC00] hover:bg-[#E6B800] text-black font-black text-xs uppercase tracking-wider rounded-xl transition-all disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    {isSubmittingAuthStep ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <span>Verify and Continue</span>
-                    )}
-                  </button>
-                </div>
-                <button
-                  onClick={() => {
-                    setPaymentState('Idle');
-                    setIsProcessing(false);
-                  }}
-                  className="mt-2 text-xs font-bold text-gray-400 hover:text-white border-b border-gray-600 hover:border-white transition-all cursor-pointer"
-                  disabled={isSubmittingAuthStep}
-                >
-                  Cancel and Go Back
-                </button>
-              </div>
-            )}
-
-            {/* PIN VERIFICATION SCREEN */}
-            {paymentState === 'PINRequired' && (
-              <div className="flex flex-col items-center gap-5 max-w-xs animate-scale-in">
-                <div className="relative w-16 h-16 bg-[#FFCC00]/10 rounded-full flex items-center justify-center text-[#FFCC00]">
-                  <Smartphone className="w-8 h-8 text-[#FFCC00] animate-pulse" />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <h4 className="font-display font-black text-lg tracking-tight text-[#FFCC00]">
-                    Enter MoMo PIN
-                  </h4>
-                  <p className="text-xs text-gray-300 leading-relaxed font-mono">
-                    Please authorize the ₵{(Number(budget) || 0).toFixed(2)} escrow deposit transaction by typing your MoMo PIN code below.
-                  </p>
-                </div>
-                <div className="w-full flex flex-col gap-3">
-                  <input
-                    type="password"
-                    maxLength={8}
-                    value={pinValue}
-                    onChange={(e) => setPinValue(e.target.value)}
-                    placeholder="••••"
-                    className="w-full text-center tracking-widest font-mono font-bold text-xl bg-white/10 border border-white/20 rounded-xl px-4 py-3 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-[#FFCC00]"
-                    disabled={isSubmittingAuthStep}
-                  />
-                  {authErrorMessage && (
-                    <p className="text-xs text-rose-400 font-medium font-mono">
-                      {authErrorMessage}
-                    </p>
-                  )}
-                  <button
-                    onClick={handleSubmitPIN}
-                    disabled={isSubmittingAuthStep}
-                    className="w-full py-3 bg-[#FFCC00] hover:bg-[#E6B800] text-black font-black text-xs uppercase tracking-wider rounded-xl transition-all disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    {isSubmittingAuthStep ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <span>Verify PIN</span>
-                    )}
-                  </button>
-                </div>
-                <button
-                  onClick={() => {
-                    setPaymentState('Idle');
-                    setIsProcessing(false);
-                  }}
-                  className="mt-2 text-xs font-bold text-gray-400 hover:text-white border-b border-gray-600 hover:border-white transition-all cursor-pointer"
-                  disabled={isSubmittingAuthStep}
-                >
-                  Cancel and Go Back
-                </button>
-              </div>
-            )}
-
-            {/* WAITING FOR APPROVAL STK PUSH POPUP */}
-            {paymentState === 'Waiting' && (
-              <div className="flex flex-col items-center gap-6 max-w-xs animate-scale-in">
-                <div className="w-16 h-16 rounded-full bg-primary/20 border-2 border-primary border-t-transparent animate-spin flex items-center justify-center">
-                  <Smartphone className="w-7 h-7 text-primary animate-pulse" />
-                </div>
-                <div className="flex flex-col gap-2">
-                  <h4 className="font-display font-bold text-base text-primary">
-                    Authorizing STK Push...
-                  </h4>
-                  <p className="text-xs text-gray-300 leading-relaxed font-mono">
-                    Check your phone for the ₵{(Number(budget) || 0).toFixed(2)} payment prompt from <span className="text-white font-bold underline uppercase">{momoNetwork}</span>.
-                  </p>
-                  <p className="text-[10px] text-brand-secondary leading-normal mt-2 border border-white/10 rounded-lg p-2 bg-white/5 font-mono">
-                    ⚠️ Simulating carrier network response... It takes about 5 seconds to automatically confirm approval.
-                  </p>
-                </div>
-                <button
-                  onClick={() => {
-                    setPaymentState('Idle');
-                    setIsProcessing(false);
-                  }}
-                  className="text-xs font-bold text-gray-400 hover:text-white border-b border-gray-600 hover:border-white transition-all cursor-pointer py-1"
-                >
-                  Cancel Payment
-                </button>
-              </div>
-            )}
-
-            {/* APPROVED & SECURED IN ESCROW */}
-            {paymentState === 'Approved' && (
-              <div className="flex flex-col items-center gap-6 max-w-xs animate-scale-in">
-                <div className="w-16 h-16 bg-green-500 rounded-full flex items-center justify-center text-white shadow-lg shadow-green-500/20">
-                  <CheckCircle className="w-9 h-9" />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <h4 className="font-display font-black text-lg text-green-400">
-                    Escrow Fund Secured! 🎉
-                  </h4>
-                  <p className="text-xs text-gray-300 leading-relaxed font-mono">
-                    ₵{(Number(budget) || 0).toFixed(2)} has been securely deposited and locked in the App Escrow vault. Your help request is now live!
-                  </p>
-                </div>
-                <button
-                  onClick={handleFinish}
-                  className="w-full py-3 bg-green-500 hover:bg-green-600 text-white font-black text-xs uppercase tracking-wider rounded-xl transition-all shadow-md shadow-green-500/10 cursor-pointer"
-                >
-                  Go to Marketplace
-                </button>
-              </div>
-            )}
-
-            {/* PAYMENT FAILED */}
-            {paymentState === 'Failed' && (
-              <div className="flex flex-col items-center gap-6 max-w-xs animate-scale-in">
-                <div className="w-16 h-16 bg-rose-500 rounded-full flex items-center justify-center text-white shadow-lg shadow-rose-500/20">
-                  <AlertCircle className="w-9 h-9" />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <h4 className="font-display font-black text-lg text-rose-400">
-                    Payment Failed
-                  </h4>
-                  <p className="text-xs text-gray-300 leading-relaxed font-mono">
-                    {paymentError || 'Mobile Money transaction was rejected or timed out.'}
-                  </p>
-                </div>
-                <div className="flex flex-col gap-2 w-full">
-                  <button
-                    onClick={() => {
-                      setPaymentState('Idle');
-                      setIsProcessing(false);
-                    }}
-                    className="w-full py-2.5 bg-white text-black font-bold text-xs uppercase tracking-widest hover:bg-gray-200 transition-all rounded-xl cursor-pointer"
-                  >
-                    Try Again
-                  </button>
-                  <button
-                    onClick={() => {
-                      setPaymentState('Idle');
-                      setIsProcessing(false);
-                      onClose();
-                    }}
-                    className="text-xs text-gray-400 hover:text-white transition-colors py-1 cursor-pointer"
-                  >
-                    Cancel Posting
-                  </button>
-                </div>
-              </div>
-            )}
+        {paymentError && (
+          <div className="absolute bottom-20 left-5 right-5 p-3 bg-rose-50 border border-brand-error/20 rounded-xl text-xs text-brand-error z-10">
+            {paymentError}
           </div>
         )}
 
