@@ -3,14 +3,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { 
-  User as UserIcon, Star, CheckCircle, CreditCard, ChevronRight, Settings, 
-  Plus, Edit, Shield, BellRing, Smartphone, Award, DollarSign, ArrowLeftRight, Check,
+  User as UserIcon, Star, CheckCircle, CreditCard, ChevronRight,
+  Plus, Edit, Shield, BellRing, Award, Check,
   GraduationCap, BookOpen, MapPin
 } from 'lucide-react';
 import { User, PaymentMethod, DEFAULT_AVATARS } from '../types';
-const API_BASE = (import.meta as any).env?.VITE_API_URL || 'http://localhost:3000';
 
 interface ProfileScreenProps {
   currentUser: User;
@@ -37,16 +36,6 @@ export default function ProfileScreen({
   const [studentIdVal, setStudentIdVal] = useState(currentUser.studentId);
   const [profileSuccessMsg, setProfileSuccessMsg] = useState('');
 
-  const [financeAction, setFinanceAction] = useState<'none' | 'deposit' | 'cashout'>('none');
-  const [financeAmount, setFinanceAmount] = useState('');
-  const [financePhone, setFinancePhone] = useState(() => {
-    const defaultMomo = currentUser.paymentMethods.find((method) => method.type === 'momo');
-    return defaultMomo ? defaultMomo.number.replace(/\D/g, '') : '';
-  });
-  const [financeNetwork, setFinanceNetwork] = useState('mtn');
-  const [financeStatus, setFinanceStatus] = useState('');
-
-  // Security & Password states
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -82,187 +71,8 @@ export default function ProfileScreen({
     setShowAddPayment(false);
   };
 
-  const handleFinanceAction = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    if (localStorage.getItem('bob_demo_account') === 'true') {
-      localStorage.setItem('bob_force_auth_tab', 'signup');
-      localStorage.removeItem('bob_user_email');
-      localStorage.removeItem('bob_session_id');
-      window.alert('Demo mode is read-only. Deposit, cash-out, and wallet actions require a registered account. Please create an account to continue.');
-      window.location.reload();
-      return;
-    }
-
-    const amountValue = Number(financeAmount);
-
-    if (!amountValue || amountValue <= 0) {
-      setFinanceStatus('Please enter a valid amount.');
-      return;
-    }
-
-    if (!financePhone.trim()) {
-      setFinanceStatus('Please add a mobile money number first.');
-      return;
-    }
-
-    try {
-      const endpoint = financeAction === 'deposit' ? '/api/wallet/deposit' : '/api/wallet/withdraw';
-      const payload = financeAction === 'deposit'
-        ? {
-            userId: currentUser.id,
-            userName: currentUser.name,
-            customerEmail: currentUser.email,
-            amount: amountValue,
-            phoneNumber: financePhone,
-            network: financeNetwork,
-          }
-        : {
-            userId: currentUser.id,
-            userName: currentUser.name,
-            amount: amountValue,
-            phoneNumber: financePhone,
-            network: financeNetwork,
-          };
-
-      const response = await fetch(`${API_BASE}${endpoint}`, {
-        method: 'POST',
-        body: JSON.stringify(payload),
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Finance action failed.');
-      }
-
-      setFinanceStatus(
-        financeAction === 'deposit'
-          ? `Deposit request for ₵${amountValue.toFixed(2)} has been sent successfully.`
-          : `Cashout request for ₵${amountValue.toFixed(2)} has been submitted.`
-      );
-      setFinanceAmount('');
-      setFinancePhone(
-        currentUser.paymentMethods.find((method) => method.type === 'momo')
-          ? currentUser.paymentMethods.find((method) => method.type === 'momo')!.number.replace(/\D/g, '')
-          : financePhone
-      );
-      setFinanceAction('none');
-    } catch (error: any) {
-      setFinanceStatus(error.message || 'Something went wrong.');
-    }
-  };
-
   return (
     <div className="flex flex-col gap-6 max-w-2xl mx-auto w-full animate-fade-in">
-      <section className="bg-gradient-to-br from-[#121826] via-[#1b2534] to-[#101820] rounded-2xl p-5 text-white shadow-lg border border-slate-800">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <p className="text-[10px] uppercase tracking-[0.2em] text-sky-200/80">Finance</p>
-            <h3 className="mt-2 text-3xl font-bold text-white">₵{(currentUser.walletBalance || 0).toFixed(2)}</h3>
-          </div>
-          <div className="rounded-full border border-sky-400/30 bg-sky-500/10 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.15em] text-sky-100">
-            Wallet balance
-          </div>
-        </div>
-
-        <div className="mt-5 grid grid-cols-2 gap-3">
-          <button
-            type="button"
-            onClick={() => {
-              setFinanceAction('deposit');
-              setFinanceStatus('');
-            }}
-            className="rounded-xl bg-emerald-500 px-3 py-3 text-[11px] font-bold uppercase tracking-[0.15em] text-white shadow-md hover:bg-emerald-400 transition"
-          >
-            Deposit
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setFinanceAction('cashout');
-              setFinanceStatus('');
-            }}
-            className="rounded-xl bg-rose-500 px-3 py-3 text-[11px] font-bold uppercase tracking-[0.15em] text-white shadow-md hover:bg-rose-400 transition"
-          >
-            Cash out
-          </button>
-        </div>
-
-        {financeAction !== 'none' && (
-          <form onSubmit={handleFinanceAction} className="mt-4 rounded-xl border border-white/10 bg-white/5 p-3 space-y-3">
-            <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.15em] text-slate-200">
-              <span>{financeAction === 'deposit' ? 'Deposit funds' : 'Cash out funds'}</span>
-              <button
-                type="button"
-                className="text-slate-300 hover:text-white"
-                onClick={() => setFinanceAction('none')}
-              >
-                Close
-              </button>
-            </div>
-
-            <input
-              type="number"
-              min="0.01"
-              step="0.01"
-              onKeyDown={(e) => ['-', '+', 'e', 'E'].includes(e.key) && e.preventDefault()}
-              value={financeAmount}
-              onChange={(e) => {
-                const v = e.target.value;
-                if (v === '' || parseFloat(v) > 0) setFinanceAmount(v);
-              }}
-              placeholder="Amount in GHS"
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-500"
-            />
-
-            <select
-              value={financeNetwork}
-              onChange={(e) => setFinanceNetwork(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
-            >
-              <option value="mtn">MTN Mobile Money</option>
-              <option value="telecel">Telecel Cash</option>
-              <option value="tigo">AirtelTigo Money</option>
-            </select>
-
-            <input
-              type="tel"
-              value={financePhone}
-              onChange={(e) => setFinancePhone(e.target.value)}
-              placeholder="0551234567"
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-500"
-            />
-
-            <button
-              type="submit"
-              className="w-full rounded-lg bg-sky-500 px-3 py-2 text-[11px] font-bold uppercase tracking-[0.15em] text-white hover:bg-sky-400 transition"
-            >
-              {financeAction === 'deposit' ? 'Confirm Deposit' : 'Confirm Cash Out'}
-            </button>
-          </form>
-        )}
-
-        <div className="mt-4 rounded-xl border border-sky-400/20 bg-sky-500/10 p-3 text-[11px] leading-relaxed text-sky-50">
-          <p className="font-bold uppercase tracking-[0.16em] text-sky-100">How wallet flow works</p>
-          <ul className="mt-2 list-disc space-y-1 pl-4 text-sky-100/90">
-            <li>Deposit funds first via Mobile Money or wallet transfer.</li>
-            <li>When a request is created, the amount is kept in escrow until job completion.</li>
-            <li>On cancellation, the client receives 95% back and 5% stays with the platform.</li>
-            <li>On successful completion, the worker receives 95% and the platform keeps 5%.</li>
-            <li>Admin must approve cash-out and large transfer requests before release.</li>
-          </ul>
-        </div>
-
-        {financeStatus && (
-          <p className="mt-3 rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-100">
-            {financeStatus}
-          </p>
-        )}
-      </section>
-
       {/* Student Profile Card Header */}
       <section className="bg-white rounded-2xl p-6 border border-outline-variant/40 flex flex-col items-center text-center shadow-sm relative overflow-hidden">
         
